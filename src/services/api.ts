@@ -345,19 +345,6 @@ class ApiService {
     });
   }
 
-  // COMENTÁRIO: Adicionado método para buscar as estatísticas dos recibos.
-  // Ele chama a rota GET /api/recibos/stats.
-  async getRecibosStats() {
-    return this.request("/api/recibos/stats");
-  }
-
-  // COMENTÁRIO: Adicionado método para buscar a lista de recibos com filtros.
-  // Ele chama a rota GET /api/recibos com os parâmetros de busca e status.
-  async getRecibos(q: string, status: string) {
-    const params = new URLSearchParams({ q, status });
-    return this.request(`/api/recibos?${params.toString()}`);
-  }
-
   // COMENTÁRIO: Busca as unidades já com o tipo de estoque (creche/escola) definido.
   async getUnidadesComTipoEstoque() {
     return this.request("/api/unidades-com-tipo-estoque");

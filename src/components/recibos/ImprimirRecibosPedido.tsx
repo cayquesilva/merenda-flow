@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Card,
   CardContent,
@@ -64,6 +64,12 @@ interface ReciboParaImpressao
 export default function ImprimirRecibosPedido() {
   const { pedidoId } = useParams<{ pedidoId: string }>();
   const navigate = useNavigate();
+  // ?unidade=<id> imprime só os recibos dessa unidade; ?imprimir=1 abre a
+  // impressão (salvar como PDF) assim que os recibos carregam.
+  const [searchParams] = useSearchParams();
+  const unidadeId = searchParams.get("unidade") ?? "";
+  const imprimirAoCarregar = searchParams.get("imprimir") === "1";
+  const impressaoAutomaticaFeita = useRef(false);
   const { toast } = useToast();
   const printRef = useRef<HTMLDivElement>(null);
 
@@ -85,7 +91,11 @@ export default function ImprimirRecibosPedido() {
         const response = await fetch(
           `${
             import.meta.env.VITE_API_URL || "http://localhost:3001"
-          }/api/recibos/imprimir-pedido/${pedidoId}`
+          }/api/recibos/imprimir-pedido/${pedidoId}${
+            unidadeId
+              ? `?unidadeEducacionalId=${encodeURIComponent(unidadeId)}`
+              : ""
+          }`
         );
         if (!response.ok) {
           const errorData = await response.json();
@@ -107,7 +117,7 @@ export default function ImprimirRecibosPedido() {
     };
 
     fetchRecibos();
-  }, [pedidoId]);
+  }, [pedidoId, unidadeId]);
 
   const handlePrintAll = () => {
     if (printRef.current) {
@@ -204,6 +214,21 @@ export default function ImprimirRecibosPedido() {
     }
   };
 
+  useEffect(() => {
+    if (
+      !imprimirAoCarregar ||
+      impressaoAutomaticaFeita.current ||
+      !recibos ||
+      recibos.length === 0
+    )
+      return;
+    impressaoAutomaticaFeita.current = true;
+    // Espera o QR Code e o restante da página renderizarem.
+    const timer = setTimeout(handlePrintAll, 400);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recibos, imprimirAoCarregar]);
+
   if (isLoading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen p-4 text-center">
@@ -252,10 +277,14 @@ export default function ImprimirRecibosPedido() {
           <div>
             <CardTitle className="flex items-center gap-2">
               <FileText className="h-5 w-5" />
-              Recibos do Pedido ({recibos.length})
+              {unidadeId
+                ? `Recibos de ${recibos[0].unidadeEducacional.nome} (${recibos.length})`
+                : `Recibos do Pedido (${recibos.length})`}
             </CardTitle>
             <CardDescription>
-              Visualizar e imprimir todos os recibos gerados para este pedido.
+              {unidadeId
+                ? "Visualizar e imprimir os recibos desta unidade no pedido."
+                : "Visualizar e imprimir todos os recibos gerados para este pedido."}
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">

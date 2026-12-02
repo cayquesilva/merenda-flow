@@ -41,6 +41,8 @@ import { Pedido } from "@/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { GerarRecibosPedidoDialog } from "@/components/recibos/GerarRecibosPedidoDialog";
+import { PdfRecibosPedidoDialog } from "@/components/recibos/PdfRecibosPedidoDialog";
+import { escaparHtml } from "@/lib/html";
 
 const STATUS_RECIBO: Record<string, string> = {
   pendente: "Pendente",
@@ -66,6 +68,8 @@ export function PedidoDetailDialog({
   const [pedido, setPedido] = useState<Pedido | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [buscaItemOuEscola, setBuscaItemOuEscola] = useState("");
+  // A aba aberta decide o PDF do rodapé: consolidado ou recibos.
+  const [aba, setAba] = useState("consolidado");
   // O pedido mudou com o diálogo aberto: a lista é avisada só ao fechar, pois
   // recarregá-la antes desmontaria o diálogo.
   const [alterado, setAlterado] = useState(false);
@@ -102,6 +106,7 @@ export function PedidoDetailDialog({
       carregarPedido();
     } else if (!open) {
       setBuscaItemOuEscola("");
+      setAba("consolidado");
     }
   }, [open, pedidoId, carregarPedido]);
 
@@ -184,6 +189,19 @@ export function PedidoDetailDialog({
     );
   }, [pedido]);
 
+  const unidadesComRecibos = useMemo(
+    () =>
+      unidadesDoPedido
+        .filter((g) => g.recibos.length > 0)
+        .map((g) => ({
+          id: g.unidade.id,
+          nome: g.unidade.nome,
+          codigo: g.unidade.codigo,
+          totalRecibos: g.recibos.length,
+        })),
+    [unidadesDoPedido]
+  );
+
   // Busca por unidade (nome ou código) ou por produto; na busca por produto,
   // a unidade aparece só com os itens encontrados.
   const unidadesFiltradas = useMemo(() => {
@@ -247,35 +265,12 @@ export function PedidoDetailDialog({
         (prod, idx) => `
           <tr>
             <td style="text-align: center;">${idx + 1}</td>
-            <td>${prod.nome}</td>
+            <td>${escaparHtml(prod.nome)}</td>
             <td style="text-align: center;">${prod.totalUnidades}</td>
-            <td style="text-align: right; font-weight: bold;">${prod.quantidadePedida.toLocaleString("pt-BR")} ${prod.sigla}</td>
-            <td style="text-align: right;">${prod.quantidadeEntregue.toLocaleString("pt-BR")} ${prod.sigla}</td>
+            <td style="text-align: right; font-weight: bold;">${prod.quantidadePedida.toLocaleString("pt-BR")} ${escaparHtml(prod.sigla)}</td>
+            <td style="text-align: right;">${prod.quantidadeEntregue.toLocaleString("pt-BR")} ${escaparHtml(prod.sigla)}</td>
             <td style="text-align: right;">${formatarMoeda(prod.valorUnitario)}</td>
             <td style="text-align: right; font-weight: bold;">${formatarMoeda(prod.subtotal)}</td>
-          </tr>
-        `
-      )
-      .join("");
-
-    const itensOrdenados = [...pedido.itens].sort((a, b) => {
-      const cmpEscola = a.unidadeEducacional.nome.localeCompare(
-        b.unidadeEducacional.nome,
-        "pt-BR"
-      );
-      if (cmpEscola !== 0) return cmpEscola;
-      return a.itemContrato.nome.localeCompare(b.itemContrato.nome, "pt-BR");
-    });
-
-    const linhasDistribuicao = itensOrdenados
-      .map(
-        (item) => `
-          <tr>
-            <td>${item.unidadeEducacional.nome} (${item.unidadeEducacional.codigo})</td>
-            <td>${item.itemContrato.nome}</td>
-            <td style="text-align: right;">${item.quantidade.toLocaleString("pt-BR")} ${item.itemContrato.unidadeMedida.sigla}</td>
-            <td style="text-align: right;">${formatarMoeda(item.itemContrato.valorUnitario)}</td>
-            <td style="text-align: right; font-weight: bold;">${formatarMoeda(item.quantidade * item.itemContrato.valorUnitario)}</td>
           </tr>
         `
       )
@@ -286,7 +281,7 @@ export function PedidoDetailDialog({
       <html lang="pt-BR">
         <head>
           <meta charset="utf-8" />
-          <title>Pedido ${pedido.numero}</title>
+          <title>Consolidado do Pedido ${escaparHtml(pedido.numero)}</title>
           <style>
             @page {
               size: A4 portrait;
@@ -410,8 +405,8 @@ export function PedidoDetailDialog({
         <body>
           <div class="page-container">
             <div class="header">
-              <h1>Relatório de Pedido de Compra</h1>
-              <p><strong>Pedido Nº:</strong> ${pedido.numero}</p>
+              <h1>Consolidado do Pedido por Produto</h1>
+              <p><strong>Pedido Nº:</strong> ${escaparHtml(pedido.numero)}</p>
               <p>Emitido em ${new Date().toLocaleDateString("pt-BR")} às ${new Date().toLocaleTimeString("pt-BR")}</p>
             </div>
 
@@ -420,11 +415,11 @@ export function PedidoDetailDialog({
                 <h3>Dados do Pedido</h3>
                 <div class="info-row">
                   <span class="info-label">Número:</span>
-                  <span>${pedido.numero}</span>
+                  <span>${escaparHtml(pedido.numero)}</span>
                 </div>
                 <div class="info-row">
                   <span class="info-label">Status:</span>
-                  <span>${statusLabels[pedido.status] || pedido.status}</span>
+                  <span>${escaparHtml(statusLabels[pedido.status] || pedido.status)}</span>
                 </div>
                 <div class="info-row">
                   <span class="info-label">Data do Pedido:</span>
@@ -440,13 +435,13 @@ export function PedidoDetailDialog({
                 <h3>Contrato e Fornecedor</h3>
                 <div class="info-row">
                   <span class="info-label">Contrato:</span>
-                  <span>${pedido.contrato.numero}</span>
+                  <span>${escaparHtml(pedido.contrato.numero)}</span>
                 </div>
                 ${
                   pedido.empenho
                     ? `<div class="info-row">
                   <span class="info-label">Empenho:</span>
-                  <span>${pedido.empenho.numero} (${
+                  <span>${escaparHtml(pedido.empenho.numero)} (${
                     pedido.empenho.tipoUnidade === "creche" ? "Creches" : "Escolas"
                   })</span>
                 </div>`
@@ -454,11 +449,11 @@ export function PedidoDetailDialog({
                 }
                 <div class="info-row">
                   <span class="info-label">Fornecedor:</span>
-                  <span>${pedido.contrato.fornecedor.nome}</span>
+                  <span>${escaparHtml(pedido.contrato.fornecedor.nome)}</span>
                 </div>
                 <div class="info-row">
                   <span class="info-label">CNPJ:</span>
-                  <span>${pedido.contrato.fornecedor.cnpj}</span>
+                  <span>${escaparHtml(pedido.contrato.fornecedor.cnpj)}</span>
                 </div>
                 <div class="info-row">
                   <span class="info-label">Total de Lançamentos:</span>
@@ -467,7 +462,7 @@ export function PedidoDetailDialog({
               </div>
             </div>
 
-            <h2 class="section-title">1. Consolidado por Produto</h2>
+            <h2 class="section-title">Consolidado por Produto</h2>
             <table>
               <thead>
                 <tr>
@@ -490,25 +485,9 @@ export function PedidoDetailDialog({
               <span>${formatarMoeda(pedido.valorTotal)}</span>
             </div>
 
-            <h2 class="section-title">2. Distribuição por Unidade Educacional (${pedido.itens.length} registros)</h2>
-            <table>
-              <thead>
-                <tr>
-                  <th>Unidade Educacional</th>
-                  <th>Produto</th>
-                  <th style="width: 100px; text-align: right;">Quantidade</th>
-                  <th style="width: 95px; text-align: right;">Valor Unit.</th>
-                  <th style="width: 110px; text-align: right;">Subtotal</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${linhasDistribuicao}
-              </tbody>
-            </table>
-
             <div class="footer">
               <span>Documento gerado pelo sistema de Gestão de Merenda Escolar</span>
-              <span>Pedido ${pedido.numero}</span>
+              <span>Pedido ${escaparHtml(pedido.numero)}</span>
             </div>
           </div>
         </body>
@@ -637,7 +616,8 @@ export function PedidoDetailDialog({
               </div>
 
               <Tabs
-                defaultValue="consolidado"
+                value={aba}
+                onValueChange={setAba}
                 className="flex-1 min-h-0 flex flex-col overflow-hidden"
               >
                 <TabsList className="grid w-full grid-cols-2 shrink-0">
@@ -890,10 +870,18 @@ export function PedidoDetailDialog({
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                <Button variant="default" onClick={handleGerarPDF}>
-                  <Printer className="h-4 w-4 mr-2" />
-                  Gerar PDF do Pedido
-                </Button>
+                {aba === "consolidado" ? (
+                  <Button variant="default" onClick={handleGerarPDF}>
+                    <Printer className="h-4 w-4 mr-2" />
+                    Gerar PDF do Consolidado
+                  </Button>
+                ) : (
+                  <PdfRecibosPedidoDialog
+                    pedidoId={pedido.id}
+                    numeroPedido={pedido.numero}
+                    unidades={unidadesComRecibos}
+                  />
+                )}
                 <Button variant="outline" onClick={() => handleOpenChange(false)}>
                   Fechar
                 </Button>

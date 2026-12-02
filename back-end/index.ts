@@ -20,6 +20,7 @@ import {
   arredondarQtd,
   tipoUnidadeEducacional,
   consumirSaldoEmpenho,
+  consumirSaldoComplementar,
   devolverSaldoNaoEntregue,
 } from "./financeiro";
 import { registrarOfficeHealth } from "./health";
@@ -4705,9 +4706,15 @@ app.get(
   "/api/recibos/imprimir-pedido/:pedidoId",
   async (req: Request, res: Response) => {
     const { pedidoId } = req.params;
+    // ?unidadeEducacionalId= limita a impressão aos recibos de uma unidade.
+    const unidadeEducacionalId =
+      typeof req.query.unidadeEducacionalId === "string" &&
+      req.query.unidadeEducacionalId
+        ? req.query.unidadeEducacionalId
+        : undefined;
     try {
       const recibosDoPedido = await prisma.recibo.findMany({
-        where: { pedidoId },
+        where: { pedidoId, ...(unidadeEducacionalId && { unidadeEducacionalId }) },
         include: {
           pedido: {
             include: {
@@ -4920,6 +4927,7 @@ app.post("/api/recibos/ajuste/:id", async (req: Request, res: Response) => {
       const reciboOriginal = await tx.recibo.findUnique({
         where: { id },
         include: {
+          pedido: { select: { empenhoId: true } },
           itens: {
             include: {
               itemPedido: true,
@@ -4935,10 +4943,23 @@ app.post("/api/recibos/ajuste/:id", async (req: Request, res: Response) => {
         throw new Error("Este recibo já foi ajustado e possui um complemento.");
       }
 
+      // O complemento parte do que foi confirmado: o recebido já está no estoque
+      // e a sobra voltou ao saldo do empenho. Vale o que foi gravado no recibo.
+      if (reciboOriginal.status === "pendente") {
+        throw new ErroNegocio(
+          "Confirme o recebimento antes de gerar o recibo complementar."
+        );
+      }
+
       // 2. Determinar os itens e quantidades para o novo recibo complementar
       // ATUALIZAÇÃO: Declarar com o tipo correto do Prisma
       const itensParaComplemento: Prisma.ItemReciboCreateWithoutReciboInput[] =
         [];
+      const sobrasAConsumir: {
+        itemContratoId: string;
+        unidadeEducacionalId: string;
+        quantidade: number;
+      }[] = [];
 
       for (const itemAjuste of itensAjuste) {
         const itemOriginal = reciboOriginal.itens.find(
@@ -4946,11 +4967,17 @@ app.post("/api/recibos/ajuste/:id", async (req: Request, res: Response) => {
         );
         if (!itemOriginal) continue;
 
-        const quantidadeRecebida = Number(itemAjuste.quantidadeRecebida);
+        const quantidadeRecebida = Number(itemOriginal.quantidadeRecebida ?? 0);
+        itemAjuste.quantidadeRecebida = quantidadeRecebida;
         const quantidadeSolicitada = itemOriginal.quantidadeSolicitada;
         const diferenca = quantidadeSolicitada - quantidadeRecebida;
 
         if (diferenca > 0) {
+          sobrasAConsumir.push({
+            itemContratoId: itemOriginal.itemPedido.itemContratoId,
+            unidadeEducacionalId: reciboOriginal.unidadeEducacionalId,
+            quantidade: diferenca,
+          });
           itensParaComplemento.push({
             // O objeto aqui agora corresponde perfeitamente ao tipo esperado
             quantidadeSolicitada: diferenca,
@@ -4971,6 +4998,13 @@ app.post("/api/recibos/ajuste/:id", async (req: Request, res: Response) => {
           "Nenhuma divergência encontrada para gerar um recibo complementar."
         );
       }
+
+      // A sobra devolvida na confirmação volta a ser consumida pela nova entrega.
+      await consumirSaldoComplementar(
+        tx,
+        reciboOriginal.pedido.empenhoId,
+        sobrasAConsumir
+      );
 
       // ATUALIZAÇÃO: Corrigido o objeto de criação para usar 'connect'
       await tx.recibo.update({
@@ -5038,6 +5072,9 @@ app.post("/api/recibos/ajuste/:id", async (req: Request, res: Response) => {
       recibo: reciboComplementar,
     });
   } catch (error) {
+    if (error instanceof ErroNegocio) {
+      return res.status(error.status).json({ error: error.message });
+    }
     console.error("Erro ao gerar recibo de ajuste complementar:", error);
     const errorMessage =
       error instanceof Error ? error.message : "Erro desconhecido";

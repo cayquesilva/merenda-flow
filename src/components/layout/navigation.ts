@@ -4,7 +4,6 @@ import {
   Users,
   Building2,
   ShoppingCart,
-  Receipt,
   CheckCircle,
   BarChart3,
   Shield,
@@ -100,7 +99,6 @@ export const navigationItems: NavSection[] = [
         icon: ShoppingCart,
         module: "pedidos",
       },
-      { title: "Recibos", url: "/recibos", icon: Receipt, module: "recibos" },
       {
         title: "Consolidação de Pedidos",
         url: "/confirmacoes",

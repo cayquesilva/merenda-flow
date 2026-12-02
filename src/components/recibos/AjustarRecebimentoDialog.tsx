@@ -23,7 +23,6 @@ import { useToast } from "@/hooks/use-toast";
 import { Recibo } from "@/types";
 import { Loader2, Edit, CheckCircle, Package } from "lucide-react";
 import { Input } from "../ui/input";
-import { useNavigate } from "react-router-dom";
 
 interface AjustarRecebimentoDialogProps {
   recibo: Recibo;
@@ -42,7 +41,6 @@ export function AjustarRecebimentoDialog({
   const [isLoading, setIsLoading] = useState(false);
   const [observacoes, setObservacoes] = useState("");
   const [responsavel, setResponsavel] = useState("");
-  const navigate = useNavigate();
 
   useEffect(() => {
     if (open) {
@@ -103,7 +101,6 @@ export function AjustarRecebimentoDialog({
       });
     } finally {
       setIsLoading(false);
-      navigate("/recibos");
     }
   };
 

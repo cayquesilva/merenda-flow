@@ -20,7 +20,6 @@ import Empenhos from "./pages/Empenhos";
 import Fornecedores from "./pages/Fornecedores";
 import Unidades from "./pages/Unidades";
 import Pedidos from "./pages/Pedidos";
-import Recibos from "./pages/Recibos";
 import Confirmacoes from "./pages/Confirmacoes";
 import Relatorios from "./pages/Relatorios";
 import Usuarios from "./pages/Usuarios";
@@ -207,14 +206,6 @@ function AppContent() {
           element={
             <ProtectedRoute module="pedidos">
               <Pedidos />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/recibos"
-          element={
-            <ProtectedRoute module="recibos">
-              <Recibos />
             </ProtectedRoute>
           }
         />
