@@ -38,7 +38,9 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Pedido } from "@/types";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { GerarRecibosPedidoDialog } from "@/components/recibos/GerarRecibosPedidoDialog";
 
 const STATUS_RECIBO: Record<string, string> = {
   pendente: "Pendente",
@@ -52,38 +54,56 @@ const rotuloStatusRecibo = (status: string) => STATUS_RECIBO[status] ?? status;
 
 interface PedidoDetailDialogProps {
   pedidoId: string;
+  /** Chamado quando o pedido muda pelo diálogo (ex.: recibos gerados). */
+  onPedidoAtualizado?: () => void;
 }
 
-export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
+export function PedidoDetailDialog({
+  pedidoId,
+  onPedidoAtualizado,
+}: PedidoDetailDialogProps) {
   const [open, setOpen] = useState(false);
   const [pedido, setPedido] = useState<Pedido | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [buscaItemOuEscola, setBuscaItemOuEscola] = useState("");
+  // O pedido mudou com o diálogo aberto: a lista é avisada só ao fechar, pois
+  // recarregá-la antes desmontaria o diálogo.
+  const [alterado, setAlterado] = useState(false);
+  const { hasPermission } = useAuth();
+
+  const handleOpenChange = (aberto: boolean) => {
+    setOpen(aberto);
+    if (!aberto && alterado) {
+      setAlterado(false);
+      onPedidoAtualizado?.();
+    }
+  };
+
+  // silencioso: recarrega sem o indicador de carregamento (mantém a aba aberta).
+  const carregarPedido = useCallback(async (silencioso = false) => {
+    if (!silencioso) setIsLoading(true);
+    try {
+      const response = await fetch(
+        `${
+          import.meta.env.VITE_API_URL || "http://localhost:3001"
+        }/api/pedidos/${pedidoId}`
+      );
+      if (!response.ok) throw new Error("Falha ao buscar detalhes do pedido.");
+      setPedido(await response.json());
+    } catch (error) {
+      console.error("Erro ao buscar detalhes:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [pedidoId]);
 
   useEffect(() => {
     if (open && pedidoId) {
-      const fetchPedidoDetails = async () => {
-        setIsLoading(true);
-        try {
-          const response = await fetch(
-            `${
-              import.meta.env.VITE_API_URL || "http://localhost:3001"
-            }/api/pedidos/${pedidoId}`
-          );
-          if (!response.ok)
-            throw new Error("Falha ao buscar detalhes do pedido.");
-          setPedido(await response.json());
-        } catch (error) {
-          console.error("Erro ao buscar detalhes:", error);
-        } finally {
-          setIsLoading(false);
-        }
-      };
-      fetchPedidoDetails();
+      carregarPedido();
     } else if (!open) {
       setBuscaItemOuEscola("");
     }
-  }, [open, pedidoId]);
+  }, [open, pedidoId, carregarPedido]);
 
   const consolidadoPorProduto = useMemo(() => {
     if (!pedido) return [];
@@ -503,7 +523,7 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm">
           <Eye className="h-3 w-3 mr-1" />
@@ -714,14 +734,36 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                           <Package className="h-4 w-4" />
                           Itens por Unidade ({unidadesDoPedido.length} unidades)
                         </CardTitle>
-                        <div className="relative w-full sm:w-72">
-                          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                          <Input
-                            placeholder="Buscar por unidade ou produto..."
-                            value={buscaItemOuEscola}
-                            onChange={(e) => setBuscaItemOuEscola(e.target.value)}
-                            className="pl-9 h-8"
-                          />
+                        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+                          <div className="relative w-full sm:w-64">
+                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                            <Input
+                              placeholder="Buscar por unidade ou produto..."
+                              value={buscaItemOuEscola}
+                              onChange={(e) => setBuscaItemOuEscola(e.target.value)}
+                              className="pl-9 h-8"
+                            />
+                          </div>
+                          {(pedido.recibos?.length ?? 0) > 0 ? (
+                            <Badge variant="outline" className="h-8 shrink-0 justify-center">
+                              {pedido.recibos!.length} recibos gerados
+                            </Badge>
+                          ) : (
+                            hasPermission("recibos", "create") &&
+                            (pedido.status === "pendente" ||
+                              pedido.status === "confirmado") && (
+                              <GerarRecibosPedidoDialog
+                                pedidoId={pedido.id}
+                                numeroPedido={pedido.numero}
+                                dataEntregaPrevista={pedido.dataEntregaPrevista}
+                                totalUnidades={unidadesDoPedido.length}
+                                onSuccess={() => {
+                                  carregarPedido(true);
+                                  setAlterado(true);
+                                }}
+                              />
+                            )
+                          )}
                         </div>
                       </div>
                     </CardHeader>
@@ -852,7 +894,7 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                   <Printer className="h-4 w-4 mr-2" />
                   Gerar PDF do Pedido
                 </Button>
-                <Button variant="outline" onClick={() => setOpen(false)}>
+                <Button variant="outline" onClick={() => handleOpenChange(false)}>
                   Fechar
                 </Button>
               </div>

@@ -31,7 +31,6 @@ import {
   PackageCheck,
   Building2,
 } from "lucide-react";
-import { GerarReciboDialog } from "@/components/recibos/GerarReciboDialog";
 import { ReciboDetailDialog } from "@/components/recibos/ReciboDetailDialog";
 import { useNavigate } from "react-router-dom";
 import { apiService } from "@/services/api";
@@ -78,7 +77,6 @@ export default function Recibos() {
 
   const debouncedBusca = useDebounce(busca, 300);
   const [statusFilter, setStatusFilter] = useState<string>("todos");
-  const [refreshKey, setRefreshKey] = useState(0);
 
   const [recibos, setRecibos] = useState<ReciboDaLista[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -119,7 +117,7 @@ export default function Recibos() {
       }
     };
     fetchRecibosEStats();
-  }, [debouncedBusca, statusFilter, refreshKey]);
+  }, [debouncedBusca, statusFilter]);
 
   const recibosPaginados = recibos.slice(
     (paginaAtual - 1) * itensPorPagina,
@@ -162,10 +160,6 @@ export default function Recibos() {
     );
   };
 
-  const handleSuccess = () => {
-    setRefreshKey((prev) => prev + 1);
-  };
-
   const abrirConfirmacao = (reciboId: string) => {
     navigate(`/confirmacao-recebimento/${reciboId}`);
   };
@@ -180,10 +174,13 @@ export default function Recibos() {
           <p className="text-muted-foreground">
             Gerencie os recibos de entrega com QR Code
           </p>
+          {hasPermission("recibos", "create") && (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Para gerar recibos, abra o pedido em Pedidos e use "Gerar recibos" na
+              aba Distribuição por Unidade.
+            </p>
+          )}
         </div>
-        {hasPermission("recibos", "create") && (
-          <GerarReciboDialog onSuccess={handleSuccess} />
-        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">

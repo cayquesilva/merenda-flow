@@ -426,7 +426,10 @@ export default function Pedidos() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-center gap-2">
-                          <PedidoDetailDialog pedidoId={pedido.id} />
+                          <PedidoDetailDialog
+                            pedidoId={pedido.id}
+                            onPedidoAtualizado={handleSuccess}
+                          />
                         </div>
                       </TableCell>
                     </TableRow>
