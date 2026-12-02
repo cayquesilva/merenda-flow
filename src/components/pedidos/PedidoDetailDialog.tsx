@@ -42,6 +42,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { GerarRecibosPedidoDialog } from "@/components/recibos/GerarRecibosPedidoDialog";
 import { PdfRecibosPedidoDialog } from "@/components/recibos/PdfRecibosPedidoDialog";
+import { escaparHtml } from "@/lib/html";
 
 const STATUS_RECIBO: Record<string, string> = {
   pendente: "Pendente",
@@ -264,10 +265,10 @@ export function PedidoDetailDialog({
         (prod, idx) => `
           <tr>
             <td style="text-align: center;">${idx + 1}</td>
-            <td>${prod.nome}</td>
+            <td>${escaparHtml(prod.nome)}</td>
             <td style="text-align: center;">${prod.totalUnidades}</td>
-            <td style="text-align: right; font-weight: bold;">${prod.quantidadePedida.toLocaleString("pt-BR")} ${prod.sigla}</td>
-            <td style="text-align: right;">${prod.quantidadeEntregue.toLocaleString("pt-BR")} ${prod.sigla}</td>
+            <td style="text-align: right; font-weight: bold;">${prod.quantidadePedida.toLocaleString("pt-BR")} ${escaparHtml(prod.sigla)}</td>
+            <td style="text-align: right;">${prod.quantidadeEntregue.toLocaleString("pt-BR")} ${escaparHtml(prod.sigla)}</td>
             <td style="text-align: right;">${formatarMoeda(prod.valorUnitario)}</td>
             <td style="text-align: right; font-weight: bold;">${formatarMoeda(prod.subtotal)}</td>
           </tr>
@@ -280,7 +281,7 @@ export function PedidoDetailDialog({
       <html lang="pt-BR">
         <head>
           <meta charset="utf-8" />
-          <title>Consolidado do Pedido ${pedido.numero}</title>
+          <title>Consolidado do Pedido ${escaparHtml(pedido.numero)}</title>
           <style>
             @page {
               size: A4 portrait;
@@ -405,7 +406,7 @@ export function PedidoDetailDialog({
           <div class="page-container">
             <div class="header">
               <h1>Consolidado do Pedido por Produto</h1>
-              <p><strong>Pedido Nº:</strong> ${pedido.numero}</p>
+              <p><strong>Pedido Nº:</strong> ${escaparHtml(pedido.numero)}</p>
               <p>Emitido em ${new Date().toLocaleDateString("pt-BR")} às ${new Date().toLocaleTimeString("pt-BR")}</p>
             </div>
 
@@ -414,11 +415,11 @@ export function PedidoDetailDialog({
                 <h3>Dados do Pedido</h3>
                 <div class="info-row">
                   <span class="info-label">Número:</span>
-                  <span>${pedido.numero}</span>
+                  <span>${escaparHtml(pedido.numero)}</span>
                 </div>
                 <div class="info-row">
                   <span class="info-label">Status:</span>
-                  <span>${statusLabels[pedido.status] || pedido.status}</span>
+                  <span>${escaparHtml(statusLabels[pedido.status] || pedido.status)}</span>
                 </div>
                 <div class="info-row">
                   <span class="info-label">Data do Pedido:</span>
@@ -434,13 +435,13 @@ export function PedidoDetailDialog({
                 <h3>Contrato e Fornecedor</h3>
                 <div class="info-row">
                   <span class="info-label">Contrato:</span>
-                  <span>${pedido.contrato.numero}</span>
+                  <span>${escaparHtml(pedido.contrato.numero)}</span>
                 </div>
                 ${
                   pedido.empenho
                     ? `<div class="info-row">
                   <span class="info-label">Empenho:</span>
-                  <span>${pedido.empenho.numero} (${
+                  <span>${escaparHtml(pedido.empenho.numero)} (${
                     pedido.empenho.tipoUnidade === "creche" ? "Creches" : "Escolas"
                   })</span>
                 </div>`
@@ -448,11 +449,11 @@ export function PedidoDetailDialog({
                 }
                 <div class="info-row">
                   <span class="info-label">Fornecedor:</span>
-                  <span>${pedido.contrato.fornecedor.nome}</span>
+                  <span>${escaparHtml(pedido.contrato.fornecedor.nome)}</span>
                 </div>
                 <div class="info-row">
                   <span class="info-label">CNPJ:</span>
-                  <span>${pedido.contrato.fornecedor.cnpj}</span>
+                  <span>${escaparHtml(pedido.contrato.fornecedor.cnpj)}</span>
                 </div>
                 <div class="info-row">
                   <span class="info-label">Total de Lançamentos:</span>
@@ -486,7 +487,7 @@ export function PedidoDetailDialog({
 
             <div class="footer">
               <span>Documento gerado pelo sistema de Gestão de Merenda Escolar</span>
-              <span>Pedido ${pedido.numero}</span>
+              <span>Pedido ${escaparHtml(pedido.numero)}</span>
             </div>
           </div>
         </body>
