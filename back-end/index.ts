@@ -3798,10 +3798,26 @@ app.get("/api/pedidos/:id", async (req: Request, res: Response) => {
       include: {
         contrato: { include: { fornecedor: true } },
         empenho: { select: { id: true, numero: true, tipoUnidade: true, status: true } },
+        recibos: {
+          select: {
+            id: true,
+            numero: true,
+            status: true,
+            dataEntrega: true,
+            unidadeEducacionalId: true,
+            reciboOriginalId: true,
+          },
+          orderBy: { createdAt: "asc" },
+        },
         itens: {
           include: {
             itemContrato: { include: { unidadeMedida: true } },
             unidadeEducacional: true,
+            // Recebimentos já confirmados pelas unidades (recibos fora de "pendente").
+            itensRecibo: {
+              where: { recibo: { status: { not: "pendente" } } },
+              select: { quantidadeRecebida: true },
+            },
           },
           orderBy: { itemContrato: { nome: "asc" } },
         },
@@ -3809,7 +3825,18 @@ app.get("/api/pedidos/:id", async (req: Request, res: Response) => {
     });
     if (!pedido)
       return res.status(404).json({ error: "Pedido não encontrado." });
-    res.json(pedido);
+    // quantidadeEntregue: soma do recebido nas confirmações de recebimento
+    // (recibo original e complementares) de cada item do pedido.
+    const { itens, ...dados } = pedido;
+    res.json({
+      ...dados,
+      itens: itens.map(({ itensRecibo, ...item }) => ({
+        ...item,
+        quantidadeEntregue: arredondarQtd(
+          itensRecibo.reduce((soma, ir) => soma + ir.quantidadeRecebida, 0)
+        ),
+      })),
+    });
   } catch (error) {
     console.error("Erro ao buscar detalhes do pedido:", error);
     res

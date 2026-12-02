@@ -78,18 +78,22 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
         nome: string;
         sigla: string;
         valorUnitario: number;
-        quantidadeTotal: number;
-        totalEscolas: number;
+        quantidadePedida: number;
+        // Soma do recebido nas confirmações de recebimento das unidades.
+        quantidadeEntregue: number;
+        totalUnidades: number;
         subtotal: number;
       }
     >();
 
     for (const item of pedido.itens) {
       const key = item.itemContrato.id;
+      const entregue = item.quantidadeEntregue ?? 0;
       const atual = mapa.get(key);
       if (atual) {
-        atual.quantidadeTotal += item.quantidade;
-        atual.totalEscolas += 1;
+        atual.quantidadePedida += item.quantidade;
+        atual.quantidadeEntregue += entregue;
+        atual.totalUnidades += 1;
         atual.subtotal += item.quantidade * item.itemContrato.valorUnitario;
       } else {
         mapa.set(key, {
@@ -97,8 +101,9 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
           nome: item.itemContrato.nome,
           sigla: item.itemContrato.unidadeMedida.sigla,
           valorUnitario: item.itemContrato.valorUnitario,
-          quantidadeTotal: item.quantidade,
-          totalEscolas: 1,
+          quantidadePedida: item.quantidade,
+          quantidadeEntregue: entregue,
+          totalUnidades: 1,
           subtotal: item.quantidade * item.itemContrato.valorUnitario,
         });
       }
@@ -167,8 +172,9 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
           <tr>
             <td style="text-align: center;">${idx + 1}</td>
             <td>${prod.nome}</td>
-            <td style="text-align: center;">${prod.totalEscolas}</td>
-            <td style="text-align: right; font-weight: bold;">${prod.quantidadeTotal.toLocaleString("pt-BR")} ${prod.sigla}</td>
+            <td style="text-align: center;">${prod.totalUnidades}</td>
+            <td style="text-align: right; font-weight: bold;">${prod.quantidadePedida.toLocaleString("pt-BR")} ${prod.sigla}</td>
+            <td style="text-align: right;">${prod.quantidadeEntregue.toLocaleString("pt-BR")} ${prod.sigla}</td>
             <td style="text-align: right;">${formatarMoeda(prod.valorUnitario)}</td>
             <td style="text-align: right; font-weight: bold;">${formatarMoeda(prod.subtotal)}</td>
           </tr>
@@ -391,8 +397,9 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                 <tr>
                   <th style="width: 40px; text-align: center;">#</th>
                   <th>Produto</th>
-                  <th style="width: 110px; text-align: center;">Escolas Atendidas</th>
-                  <th style="width: 120px; text-align: right;">Qtd. Total</th>
+                  <th style="width: 100px; text-align: center;">Unidades Atendidas</th>
+                  <th style="width: 110px; text-align: right;">Qtd. Pedida</th>
+                  <th style="width: 110px; text-align: right;">Qtd. Entregue</th>
                   <th style="width: 100px; text-align: right;">Valor Unit.</th>
                   <th style="width: 120px; text-align: right;">Subtotal</th>
                 </tr>
@@ -579,10 +586,13 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                           <TableRow>
                             <TableHead>Produto</TableHead>
                             <TableHead className="text-right">
-                              Escolas Atendidas
+                              Unidades Atendidas
                             </TableHead>
                             <TableHead className="text-right">
-                              Qtd. Consolidada
+                              Qtd. Pedida
+                            </TableHead>
+                            <TableHead className="text-right">
+                              Qtd. Entregue
                             </TableHead>
                             <TableHead className="text-right">
                               Valor Unitário
@@ -597,10 +607,22 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                                 {prod.nome}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                {prod.totalEscolas}
+                                {prod.totalUnidades}
                               </TableCell>
                               <TableCell className="text-right font-bold font-mono">
-                                {prod.quantidadeTotal.toLocaleString("pt-BR")}{" "}
+                                {prod.quantidadePedida.toLocaleString("pt-BR")}{" "}
+                                <span className="text-xs font-normal text-muted-foreground">
+                                  {prod.sigla}
+                                </span>
+                              </TableCell>
+                              <TableCell
+                                className={`text-right font-mono ${
+                                  prod.quantidadeEntregue + 1e-9 < prod.quantidadePedida
+                                    ? "text-muted-foreground"
+                                    : "text-green-600 font-semibold"
+                                }`}
+                              >
+                                {prod.quantidadeEntregue.toLocaleString("pt-BR")}{" "}
                                 <span className="text-xs font-normal text-muted-foreground">
                                   {prod.sigla}
                                 </span>

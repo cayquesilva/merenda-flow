@@ -76,6 +76,8 @@ export interface ItemPedido {
   unidadeEducacionalId: string;
   unidadeEducacional: UnidadeEducacional;
   quantidade: number;
+  // Soma do recebido nas confirmações de recebimento (vem em GET /api/pedidos/:id).
+  quantidadeEntregue?: number;
 }
 
 export interface Pedido {
@@ -96,6 +98,15 @@ export interface Pedido {
   status: "pendente" | "confirmado" | "entregue" | "cancelado";
   valorTotal: number;
   itens: ItemPedido[];
+  // Recibos gerados para o pedido (vem em GET /api/pedidos/:id).
+  recibos?: {
+    id: string;
+    numero: string;
+    status: Recibo["status"];
+    dataEntrega: string;
+    unidadeEducacionalId: string;
+    reciboOriginalId: string | null;
+  }[];
   createdAt: string;
 }
 
