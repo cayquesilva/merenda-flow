@@ -480,7 +480,10 @@ Lista todos os pedidos.
 ```
 
 ### GET `/pedidos/:id`
-Retorna um pedido específico com todos os detalhes.
+Retorna um pedido específico com todos os detalhes. Cada item traz
+`quantidadeEntregue` (soma do recebido nas confirmações de recebimento, isto é,
+em recibos que já saíram de `pendente`), e o pedido traz `recibos` (id, número,
+status, data de entrega, unidade e recibo original, se for complementar).
 
 ### GET `/pedidos/stats`
 Retorna estatísticas dos pedidos.
