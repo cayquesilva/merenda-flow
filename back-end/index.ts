@@ -4391,12 +4391,12 @@ app.post(
         });
 
         if (!recibo) {
-          throw new Error("Recibo não encontrado.");
+          throw new ErroNegocio("Recibo não encontrado.", 404);
         }
         // Mesma regra da tela: só recibos pendentes são confirmados. Confirmar de
         // novo duplicaria a entrada no estoque e a devolução de saldo ao empenho.
         if (recibo.status !== "pendente") {
-          throw new Error("Este recibo já foi confirmado.");
+          throw new ErroNegocio("Este recibo já foi confirmado.", 409);
         }
 
         const motivoBaseDaMovimentacao = recibo.reciboOriginalId
@@ -4615,6 +4615,9 @@ app.post(
         recibo: result,
       });
     } catch (error) {
+      if (error instanceof ErroNegocio) {
+        return res.status(error.status).json({ error: error.message });
+      }
       console.error("Erro ao confirmar recebimento:", error);
       const errorMessage =
         error instanceof Error ? error.message : "Erro desconhecido";
