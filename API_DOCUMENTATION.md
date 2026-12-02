@@ -554,6 +554,9 @@ Retorna dados do recibo formatados para impressão.
 ### GET `/recibos/imprimir-pedido/:pedidoId`
 Retorna todos os recibos de um pedido para impressão.
 
+**Query Parameters:**
+- `unidadeEducacionalId` (opcional): retorna só os recibos dessa unidade.
+
 ### POST `/recibos`
 Gera um novo recibo para um pedido.
 

@@ -4705,9 +4705,15 @@ app.get(
   "/api/recibos/imprimir-pedido/:pedidoId",
   async (req: Request, res: Response) => {
     const { pedidoId } = req.params;
+    // ?unidadeEducacionalId= limita a impressão aos recibos de uma unidade.
+    const unidadeEducacionalId =
+      typeof req.query.unidadeEducacionalId === "string" &&
+      req.query.unidadeEducacionalId
+        ? req.query.unidadeEducacionalId
+        : undefined;
     try {
       const recibosDoPedido = await prisma.recibo.findMany({
-        where: { pedidoId },
+        where: { pedidoId, ...(unidadeEducacionalId && { unidadeEducacionalId }) },
         include: {
           pedido: {
             include: {
