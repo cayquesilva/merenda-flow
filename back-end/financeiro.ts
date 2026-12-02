@@ -514,6 +514,38 @@ export async function devolverSaldoNaoEntregue(
   }
 }
 
+// Recibo complementar: a sobra não entregue já voltou ao saldo na confirmação
+// (devolverSaldoNaoEntregue), então a nova entrega a consome de novo, com as
+// mesmas regras de um pedido. Pedido antigo, sem empenho: consome do contrato.
+export async function consumirSaldoComplementar(
+  tx: Tx,
+  empenhoId: string | null,
+  itens: ItemConsumoEmpenho[]
+) {
+  if (empenhoId) {
+    try {
+      await consumirSaldoEmpenho(tx, empenhoId, itens);
+    } catch (e) {
+      if (e instanceof ErroNegocio) {
+        throw new ErroNegocio(`Recibo complementar não gerado: ${e.message}`, e.status);
+      }
+      throw e;
+    }
+    return;
+  }
+  for (const i of itens) {
+    const qtd = arredondarQtd(i.quantidade);
+    if (!(qtd > 0)) continue;
+    const { count } = await tx.itemContrato.updateMany({
+      where: { id: i.itemContratoId, saldoAtual: { gte: qtd - 1e-6 } },
+      data: { saldoAtual: { decrement: qtd } },
+    });
+    if (count !== 1) {
+      throw new ErroNegocio("Recibo complementar não gerado: o contrato não tem saldo para a quantidade que faltou.");
+    }
+  }
+}
+
 // Valor da ficha que está comprometido com empenhos (ativos ou já consumido).
 const valorEmpenhado = (ficha: { valorTotal: number; saldoDisponivel: number }) =>
   arredondarReais(ficha.valorTotal - ficha.saldoDisponivel);
