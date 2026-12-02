@@ -7,6 +7,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   Table,
@@ -16,7 +18,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Ban, Loader2 } from "lucide-react";
+import { AlertTriangle, Ban, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   chamarApi,
@@ -163,38 +165,61 @@ export function EmpenhoDetailDialog({ empenhoId, onOpenChange }: Props) {
 
             <div>
               <h4 className="mb-2 font-semibold">Itens</h4>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Item</TableHead>
-                    <TableHead className="text-right">Empenhado</TableHead>
-                    <TableHead className="text-right">Pedido</TableHead>
-                    <TableHead className="text-right">
-                      {anulado ? "Devolvido ao contrato" : "Saldo"}
-                    </TableHead>
-                    <TableHead className="text-right">Valor empenhado</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {empenho.itens.map((i) => (
-                    <TableRow key={i.id}>
-                      <TableCell className="font-medium">{i.itemContrato.nome}</TableCell>
-                      <TableCell className="text-right">
-                        {formatarQtd(i.quantidade)} {i.itemContrato.unidadeMedida.sigla}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatarQtd(i.quantidade - i.saldo)}
-                      </TableCell>
-                      <TableCell className="text-right font-medium">
-                        {formatarQtd(i.saldo)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatarReais(i.quantidade * i.itemContrato.valorUnitario)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {empenho.itens.map((i) => {
+                  const sigla = i.itemContrato.unidadeMedida.sigla;
+                  const pedido = i.quantidade - i.saldo;
+                  const percentualUtilizado =
+                    i.quantidade > 0 ? Math.min(100, (pedido / i.quantidade) * 100) : 0;
+                  return (
+                    <Card key={i.id} className="min-w-0 space-y-3 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h5 className="truncate font-medium" title={i.itemContrato.nome}>
+                            {i.itemContrato.nome}
+                          </h5>
+                          <p className="text-xs text-muted-foreground">
+                            {formatarReais(i.itemContrato.valorUnitario)} / {sigla} · total{" "}
+                            {formatarReais(i.quantidade * i.itemContrato.valorUnitario)}
+                          </p>
+                        </div>
+                        {!anulado && percentualUtilizado >= 80 && (
+                          <AlertTriangle className="h-4 w-4 shrink-0 text-yellow-500" />
+                        )}
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-sm">
+                        <div>
+                          <p className="text-xs text-muted-foreground">Empenhado</p>
+                          <p className="font-medium">
+                            {formatarQtd(i.quantidade)} {sigla}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-muted-foreground">Pedido</p>
+                          <p className="font-medium">{formatarQtd(pedido)}</p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-muted-foreground">
+                            {anulado ? "Devolvido" : "Saldo"}
+                          </p>
+                          <p className="font-medium">{formatarQtd(i.saldo)}</p>
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <Progress
+                          value={percentualUtilizado}
+                          className={`h-2 ${
+                            !anulado && percentualUtilizado >= 80 ? "[&>div]:bg-yellow-500" : ""
+                          }`}
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          {percentualUtilizado.toFixed(1)}% utilizado
+                        </p>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
             </div>
 
             <div>
