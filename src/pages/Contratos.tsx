@@ -429,6 +429,9 @@ export default function Contratos() {
                       item.quantidadeOriginal
                     );
                     const status = getSaldoStatus(percentual);
+                    // O gráfico mostra o quanto do item já foi utilizado (empenhado).
+                    const percentualUtilizado =
+                      item.quantidadeOriginal > 0 ? 100 - percentual : 0;
                     return (
                       <Card key={item.id} className="p-4">
                         <div className="flex items-start justify-between mb-3">
@@ -487,13 +490,13 @@ export default function Contratos() {
                             </span>
                           </div>
                           <Progress
-                            value={percentual}
+                            value={percentualUtilizado}
                             className={`h-2 ${
                               status === "baixo" ? "[&>div]:bg-yellow-500" : ""
                             }`}
                           />
                           <p className="text-xs text-muted-foreground">
-                            {percentual.toFixed(1)}% da quantidade ainda a empenhar
+                            {percentualUtilizado.toFixed(1)}% utilizado
                           </p>
                         </div>
                       </Card>
