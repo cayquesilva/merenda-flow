@@ -326,27 +326,7 @@ export async function anularEmpenho(tx: Tx, id: string, motivo: string, responsa
     }
   }
 
-  const restante = arredondarReais(Math.max(0, empenho.saldoValor));
-  let distribuido = 0;
-  for (const [indice, fonte] of empenho.fontes.entries()) {
-    const ultima = indice === empenho.fontes.length - 1;
-    const devolvido = ultima
-      ? arredondarReais(restante - distribuido)
-      : arredondarReais(
-          empenho.valorGlobal > 0 ? (restante * fonte.valor) / empenho.valorGlobal : 0
-        );
-    distribuido = arredondarReais(distribuido + devolvido);
-    await tx.empenhoFonte.update({
-      where: { id: fonte.id },
-      data: { valorDevolvido: devolvido },
-    });
-    if (devolvido > 0) {
-      await tx.fichaFinanceira.update({
-        where: { id: fonte.fichaId },
-        data: { saldoDisponivel: { increment: devolvido } },
-      });
-    }
-  }
+  await devolverValorAsFichas(tx, empenho, empenho.saldoValor);
 
   return tx.empenho.update({
     where: { id },
@@ -357,6 +337,181 @@ export async function anularEmpenho(tx: Tx, id: string, motivo: string, responsa
       motivoAnulacao: motivo,
     },
   });
+}
+
+// Devolve um valor às fichas do empenho, na proporção com que cada uma contribuiu
+// (a última fonte absorve o arredondamento).
+async function devolverValorAsFichas(
+  tx: Tx,
+  empenho: { valorGlobal: number; fontes: { id: string; fichaId: string; valor: number }[] },
+  valor: number
+) {
+  const total = arredondarReais(Math.max(0, valor));
+  if (total <= 0) return;
+  let distribuido = 0;
+  for (const [indice, fonte] of empenho.fontes.entries()) {
+    const ultima = indice === empenho.fontes.length - 1;
+    const parte = ultima
+      ? arredondarReais(total - distribuido)
+      : arredondarReais(
+          empenho.valorGlobal > 0 ? (total * fonte.valor) / empenho.valorGlobal : 0
+        );
+    distribuido = arredondarReais(distribuido + parte);
+    if (parte <= 0) continue;
+    await tx.empenhoFonte.update({
+      where: { id: fonte.id },
+      data: { valorDevolvido: { increment: parte } },
+    });
+    await tx.fichaFinanceira.update({
+      where: { id: fonte.fichaId },
+      data: { saldoDisponivel: { increment: parte } },
+    });
+  }
+}
+
+export interface ItemConsumoEmpenho {
+  itemContratoId: string;
+  unidadeEducacionalId: string;
+  quantidade: number;
+}
+
+// Baixa do empenho as quantidades de um pedido (e o valor correspondente em reais).
+// Valida: empenho ativo, unidades do mesmo tipo do empenho, itens empenhados e
+// saldo suficiente. Deve rodar dentro de uma transação.
+export async function consumirSaldoEmpenho(
+  tx: Tx,
+  empenhoId: string,
+  itens: ItemConsumoEmpenho[]
+) {
+  const empenho = await tx.empenho.findUnique({
+    where: { id: empenhoId },
+    include: { itens: { include: { itemContrato: true } } },
+  });
+  if (!empenho) throw new ErroNegocio("Empenho não encontrado.");
+  if (empenho.status !== "ativo") {
+    throw new ErroNegocio(`O empenho ${empenho.numero} está anulado e não pode receber pedidos.`);
+  }
+
+  const validos = itens.filter((i) => Number(i.quantidade) > 0);
+  if (validos.length === 0) throw new ErroNegocio("O pedido não tem itens com quantidade.");
+
+  // Cada empenho atende um único tipo de unidade.
+  const unidadeIds = [...new Set(validos.map((i) => i.unidadeEducacionalId))];
+  const unidades = await tx.unidadeEducacional.findMany({ where: { id: { in: unidadeIds } } });
+  if (unidades.length !== unidadeIds.length) {
+    throw new ErroNegocio("Unidade educacional não encontrada.");
+  }
+  const foraDoTipo = unidades.filter((u) => tipoUnidadeEducacional(u) !== empenho.tipoUnidade);
+  if (foraDoTipo.length > 0) {
+    const nomes = foraDoTipo.slice(0, 3).map((u) => u.nome).join(", ");
+    throw new ErroNegocio(
+      `O empenho ${empenho.numero} é de ${empenho.tipoUnidade === "creche" ? "creches" : "escolas"}, mas o pedido inclui ${foraDoTipo.length} unidade(s) de outro tipo: ${nomes}${foraDoTipo.length > 3 ? "..." : ""}.`
+    );
+  }
+
+  const totalPorItem = new Map<string, number>();
+  for (const i of validos) {
+    totalPorItem.set(i.itemContratoId, (totalPorItem.get(i.itemContratoId) ?? 0) + Number(i.quantidade));
+  }
+
+  const itemEmpenhoPorItem = new Map(empenho.itens.map((ie) => [ie.itemContratoId, ie]));
+  let valorConsumido = 0;
+  for (const [itemContratoId, total] of totalPorItem) {
+    const ie = itemEmpenhoPorItem.get(itemContratoId);
+    if (!ie) {
+      throw new ErroNegocio(`Um dos itens do pedido não faz parte do empenho ${empenho.numero}.`);
+    }
+    if (total > ie.saldo + 1e-6) {
+      throw new ErroNegocio(
+        `"${ie.itemContrato.nome}": pedido de ${arredondarQtd(total)} excede o saldo do empenho (${arredondarQtd(ie.saldo)}).`
+      );
+    }
+    valorConsumido += total * ie.itemContrato.valorUnitario;
+  }
+  valorConsumido = arredondarReais(valorConsumido);
+  if (valorConsumido > empenho.saldoValor + TOLERANCIA_REAIS) {
+    throw new ErroNegocio(
+      `O pedido (R$ ${valorConsumido.toFixed(2)}) excede o saldo em reais do empenho (R$ ${empenho.saldoValor.toFixed(2)}).`
+    );
+  }
+
+  // Baixas condicionais: nunca deixam saldo negativo, mesmo com pedidos simultâneos.
+  for (const [itemContratoId, total] of totalPorItem) {
+    const ie = itemEmpenhoPorItem.get(itemContratoId)!;
+    const { count } = await tx.itemEmpenho.updateMany({
+      where: { id: ie.id, saldo: { gte: total - 1e-6 } },
+      data: { saldo: { decrement: total } },
+    });
+    if (count !== 1) {
+      throw new ErroNegocio(`O saldo de "${ie.itemContrato.nome}" no empenho mudou; tente novamente.`, 409);
+    }
+  }
+  const { count } = await tx.empenho.updateMany({
+    where: { id: empenho.id, status: "ativo", saldoValor: { gte: valorConsumido - TOLERANCIA_REAIS } },
+    data: { saldoValor: { decrement: valorConsumido } },
+  });
+  if (count !== 1) throw new ErroNegocio("O saldo do empenho mudou; tente novamente.", 409);
+
+  // Remove resíduos de ponto flutuante.
+  await tx.itemEmpenho.updateMany({
+    where: { empenhoId: empenho.id, saldo: { lt: 1e-6 } },
+    data: { saldo: 0 },
+  });
+  await tx.empenho.updateMany({
+    where: { id: empenho.id, saldoValor: { lt: TOLERANCIA_REAIS } },
+    data: { saldoValor: 0 },
+  });
+
+  return { empenho, valorConsumido };
+}
+
+// Devolve a quantidade de um item que não foi entregue (confirmação de recebimento).
+// - Pedido com empenho ativo: volta ao saldo do empenho (quantidade e reais).
+// - Empenho já anulado: volta ao saldo a empenhar do contrato e o valor às fichas;
+//   os saldos do empenho registram o total devolvido.
+// - Pedido antigo, sem empenho: volta ao saldo a empenhar do contrato.
+export async function devolverSaldoNaoEntregue(
+  tx: Tx,
+  empenhoId: string | null,
+  itemContratoId: string,
+  quantidade: number
+) {
+  if (!(quantidade > 0)) return;
+  const qtd = arredondarQtd(quantidade);
+
+  const empenho = empenhoId
+    ? await tx.empenho.findUnique({
+        where: { id: empenhoId },
+        include: { fontes: true, itens: { where: { itemContratoId }, include: { itemContrato: true } } },
+      })
+    : null;
+  const itemEmpenho = empenho?.itens[0];
+
+  if (!empenho || !itemEmpenho) {
+    await tx.itemContrato.update({
+      where: { id: itemContratoId },
+      data: { saldoAtual: { increment: qtd } },
+    });
+    return;
+  }
+
+  const valor = arredondarReais(qtd * itemEmpenho.itemContrato.valorUnitario);
+  await tx.itemEmpenho.update({
+    where: { id: itemEmpenho.id },
+    data: { saldo: { increment: qtd } },
+  });
+  await tx.empenho.update({
+    where: { id: empenho.id },
+    data: { saldoValor: { increment: valor } },
+  });
+
+  if (empenho.status !== "ativo") {
+    await tx.itemContrato.update({
+      where: { id: itemContratoId },
+      data: { saldoAtual: { increment: qtd } },
+    });
+    await devolverValorAsFichas(tx, empenho, valor);
+  }
 }
 
 // Valor da ficha que está comprometido com empenhos (ativos ou já consumido).
