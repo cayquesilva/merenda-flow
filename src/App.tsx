@@ -16,6 +16,7 @@ import AppLayout from "./components/layout/AppLayout";
 import Dashboard from "./pages/Dashboard";
 import Contratos from "./pages/Contratos";
 import FichasFinanceiras from "./pages/FichasFinanceiras";
+import Empenhos from "./pages/Empenhos";
 import Fornecedores from "./pages/Fornecedores";
 import Unidades from "./pages/Unidades";
 import Pedidos from "./pages/Pedidos";
@@ -166,6 +167,14 @@ function AppContent() {
           element={
             <ProtectedRoute module="contratos">
               <Contratos />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/empenhos"
+          element={
+            <ProtectedRoute module="empenhos">
+              <Empenhos />
             </ProtectedRoute>
           }
         />

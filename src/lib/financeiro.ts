@@ -47,6 +47,66 @@ export interface FichaFinanceira {
   _count?: { empenhoFontes: number };
 }
 
+export type StatusEmpenho = "ativo" | "anulado";
+
+export interface EmpenhoFonte {
+  id: string;
+  valor: number;
+  valorDevolvido: number;
+  fichaId: string;
+  ficha: Pick<FichaFinanceira, "id" | "numero" | "descricao" | "fonteRecurso">;
+}
+
+export interface ItemEmpenho {
+  id: string;
+  quantidade: number;
+  saldo: number;
+  itemContratoId: string;
+  itemContrato: {
+    id: string;
+    nome: string;
+    valorUnitario: number;
+    unidadeMedida: { sigla: string };
+  };
+}
+
+export interface Empenho {
+  id: string;
+  numero: string;
+  tipoUnidade: TipoUnidade;
+  dataEmpenho: string;
+  valorGlobal: number;
+  saldoValor: number;
+  status: StatusEmpenho;
+  observacoes: string | null;
+  anuladoEm: string | null;
+  anuladoPor: string | null;
+  motivoAnulacao: string | null;
+  createdAt: string;
+  contratoId: string;
+  contrato: { id: string; numero: string; fornecedor: { nome: string } };
+  fontes: EmpenhoFonte[];
+  itens: ItemEmpenho[];
+  _count?: { pedidos: number };
+  pedidos?: {
+    id: string;
+    numero: string;
+    dataPedido: string;
+    status: string;
+    valorTotal: number;
+  }[];
+}
+
+// Rótulo curto do empenho para listas de seleção (ex.: pedidos).
+export const rotuloEmpenho = (e: Pick<Empenho, "numero" | "tipoUnidade" | "fontes">) =>
+  `${e.numero} · ${rotuloTipoUnidade(e.tipoUnidade)} · ${[
+    ...new Set(e.fontes.map((f) => rotuloFonte(f.ficha.fonteRecurso))),
+  ].join(" + ")}`;
+
+// Data "AAAA-MM-DD" do banco exibida sem deslocamento de fuso.
+export const formatarData = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleDateString("pt-BR", { timeZone: "UTC" }) : "-";
+
 // Faz a chamada e devolve o JSON; em erro, lança a mensagem enviada pela API.
 export async function chamarApi<T>(
   caminho: string,
