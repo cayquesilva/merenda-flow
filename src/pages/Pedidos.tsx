@@ -50,6 +50,7 @@ interface PedidoDaLista {
       nome: string;
     };
   };
+  empenho?: { numero: string; tipoUnidade: "creche" | "escola" } | null;
   _count: {
     itens: number;
   };
@@ -388,7 +389,17 @@ export default function Pedidos() {
                         {pedido.numero}
                       </TableCell>
                       {/* ALTERAÇÃO: Removido o 'as any'. Agora é seguro aceder diretamente. */}
-                      <TableCell>{pedido.contrato.fornecedor.nome}</TableCell>
+                      <TableCell>
+                        <div>{pedido.contrato.fornecedor.nome}</div>
+                        {pedido.empenho && (
+                          <div className="text-xs text-muted-foreground">
+                            Empenho {pedido.empenho.numero} ·{" "}
+                            {pedido.empenho.tipoUnidade === "creche"
+                              ? "Creches"
+                              : "Escolas"}
+                          </div>
+                        )}
+                      </TableCell>
                       <TableCell>
                         {new Date(pedido.dataPedido).toLocaleDateString(
                           "pt-BR"

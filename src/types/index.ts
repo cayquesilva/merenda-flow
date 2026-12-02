@@ -83,6 +83,14 @@ export interface Pedido {
   numero: string;
   contratoId: string;
   contrato: Contrato;
+  // Empenho que custeou o pedido (nulo em pedidos anteriores aos empenhos).
+  empenhoId?: string | null;
+  empenho?: {
+    id: string;
+    numero: string;
+    tipoUnidade: "creche" | "escola";
+    status: "ativo" | "anulado";
+  } | null;
   dataPedido: string;
   dataEntregaPrevista: string;
   status: "pendente" | "confirmado" | "entregue" | "cancelado";
