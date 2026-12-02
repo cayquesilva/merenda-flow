@@ -14,16 +14,10 @@ import {
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Plus, Trash, Loader2, Edit } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiService, EntradaAlmoxarifadoPayload } from "@/services/api";
+import { Combobox } from "@/components/ui/combobox";
 
 // COMENTÁRIO: Interfaces para os dados. Reutilizamos as mesmas do NovaEntradaDialog.
 interface Fornecedor {
@@ -216,18 +210,12 @@ export function AjustarEntradaDialog({
           </div>
           <div>
             <Label htmlFor="fornecedor">Fornecedor *</Label>
-            <Select value={fornecedorId} onValueChange={setFornecedorId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Selecione o fornecedor..." />
-              </SelectTrigger>
-              <SelectContent>
-                {fornecedores.map((f) => (
-                  <SelectItem key={f.id} value={f.id}>
-                    {f.nome}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Combobox
+              value={fornecedorId}
+              onValueChange={setFornecedorId}
+              placeholder="Selecione o fornecedor..."
+              options={fornecedores.map((f) => ({ value: f.id, label: f.nome }))}
+            />
           </div>
         </div>
 
@@ -250,23 +238,17 @@ export function AjustarEntradaDialog({
               </div>
               <div className="col-span-2">
                 <Label>Unidade *</Label>
-                <Select
+                <Combobox
                   value={item.unidadeMedidaId}
                   onValueChange={(value) =>
                     handleItemChange(index, "unidadeMedidaId", value)
                   }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Ex: UN" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {unidadesMedida.map((u) => (
-                      <SelectItem key={u.id} value={u.id}>
-                        {u.sigla}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  placeholder="Ex: UN"
+                  options={unidadesMedida.map((u) => ({
+                    value: u.id,
+                    label: u.sigla,
+                  }))}
+                />
               </div>
               <div className="col-span-2">
                 <Label>Quantidade *</Label>

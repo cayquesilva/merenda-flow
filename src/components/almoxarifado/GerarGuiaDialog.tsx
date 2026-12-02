@@ -14,13 +14,6 @@ import {
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Command,
   CommandEmpty,
   CommandGroup,
@@ -37,6 +30,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiService, GuiaDeRemessaPayload } from "@/services/api";
 import { ItemEstoqueCentral } from "@/pages/EstoqueCentral";
 import { cn } from "@/lib/utils";
+import { Combobox } from "@/components/ui/combobox";
 
 // Interfaces locais
 interface UnidadeEducacional {
@@ -198,21 +192,12 @@ export function GerarGuiaDialog({ onSuccess }: { onSuccess: () => void }) {
           <div className="py-4 space-y-4">
             <div>
               <Label>Unidade de Destino *</Label>
-              <Select
+              <Combobox
                 value={unidadeDestinoId}
                 onValueChange={setUnidadeDestinoId}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione a unidade..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {unidades.map((u) => (
-                    <SelectItem key={u.id} value={u.id}>
-                      {u.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Selecione a unidade..."
+                options={unidades.map((u) => ({ value: u.id, label: u.nome }))}
+              />
             </div>
 
             <div>

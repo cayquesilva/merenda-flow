@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
+import { InputMoeda } from "@/components/ui/input-moeda";
 import { Switch } from "@/components/ui/switch";
 import {
   Select,
@@ -41,7 +42,7 @@ const formularioVazio = {
   descricao: "",
   fonteRecurso: "" as FonteRecurso | "",
   tipoUnidade: "" as TipoUnidade | "",
-  valorTotal: "",
+  valorTotal: null as number | null,
   ativo: true,
 };
 
@@ -64,7 +65,7 @@ export function FichaDialog({ ficha, onSuccess }: FichaDialogProps) {
             descricao: ficha.descricao,
             fonteRecurso: ficha.fonteRecurso,
             tipoUnidade: ficha.tipoUnidade,
-            valorTotal: String(ficha.valorTotal),
+            valorTotal: ficha.valorTotal,
             ativo: ficha.ativo,
           }
         : formularioVazio
@@ -72,7 +73,7 @@ export function FichaDialog({ ficha, onSuccess }: FichaDialogProps) {
   }, [open, ficha]);
 
   const handleSubmit = async () => {
-    const valor = Number(form.valorTotal);
+    const valor = form.valorTotal ?? 0;
     if (
       !form.numero.trim() ||
       !form.descricao.trim() ||
@@ -159,14 +160,10 @@ export function FichaDialog({ ficha, onSuccess }: FichaDialogProps) {
             </div>
             <div className="space-y-2">
               <Label htmlFor="ficha-valor">Valor total (R$) *</Label>
-              <Input
+              <InputMoeda
                 id="ficha-valor"
-                type="number"
-                min="0"
-                step="0.01"
                 value={form.valorTotal}
-                onChange={(e) => setForm({ ...form, valorTotal: e.target.value })}
-                placeholder="0,00"
+                onValueChange={(v) => setForm({ ...form, valorTotal: v })}
               />
             </div>
           </div>

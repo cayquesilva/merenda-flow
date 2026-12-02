@@ -11,6 +11,8 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
+import { InputMoeda } from "@/components/ui/input-moeda";
+import { Combobox } from "@/components/ui/combobox";
 import { Textarea } from "@/components/ui/textarea";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Badge } from "@/components/ui/badge";
@@ -61,7 +63,7 @@ interface ItemContratoSaldo {
 interface LinhaFonte {
   chave: number;
   fichaId: string;
-  valor: string;
+  valor: number | null;
 }
 
 const hoje = () => new Date().toISOString().slice(0, 10);
@@ -83,7 +85,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
   const [contratoId, setContratoId] = useState("");
   const [tipoUnidade, setTipoUnidade] = useState<TipoUnidade | "">("");
   const [observacoes, setObservacoes] = useState("");
-  const [fontes, setFontes] = useState<LinhaFonte[]>([{ chave: 1, fichaId: "", valor: "" }]);
+  const [fontes, setFontes] = useState<LinhaFonte[]>([{ chave: 1, fichaId: "", valor: null }]);
   const [quantidades, setQuantidades] = useState<Record<string, string>>({});
 
   // Dados de apoio ao abrir; formulário limpo a cada abertura.
@@ -94,7 +96,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
     setContratoId("");
     setTipoUnidade("");
     setObservacoes("");
-    setFontes([{ chave: 1, fichaId: "", valor: "" }]);
+    setFontes([{ chave: 1, fichaId: "", valor: null }]);
     setQuantidades({});
     setItensContrato([]);
     setEmpenhosAtivos([]);
@@ -165,7 +167,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
     );
   }, [tipoUnidade, fichaPorId]);
 
-  const valorGlobal = fontes.reduce((s, l) => s + (Number(l.valor) || 0), 0);
+  const valorGlobal = fontes.reduce((s, l) => s + (l.valor ?? 0), 0);
   const valorItens = itensContrato.reduce(
     (s, item) => s + (Number(quantidades[item.id]) || 0) * item.valorUnitario,
     0
@@ -177,7 +179,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
   for (const linha of fontes) {
     const ficha = fichaPorId.get(linha.fichaId);
     if (!ficha) continue;
-    if ((Number(linha.valor) || 0) > ficha.saldoDisponivel + TOLERANCIA) {
+    if ((linha.valor ?? 0) > ficha.saldoDisponivel + TOLERANCIA) {
       problemas.push(`Ficha ${ficha.numero}: valor acima do saldo disponível.`);
     }
     const bloqueio = fontesBloqueadas.get(ficha.fonteRecurso);
@@ -209,7 +211,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
       });
       return;
     }
-    const fontesValidas = fontes.filter((l) => l.fichaId && Number(l.valor) > 0);
+    const fontesValidas = fontes.filter((l) => l.fichaId && (l.valor ?? 0) > 0);
     if (fontesValidas.length === 0 || itensSelecionados.length === 0) {
       toast({
         title: "Empenho incompleto",
@@ -234,7 +236,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
           tipoUnidade,
           observacoes,
           valorGlobal: Math.round(valorGlobal * 100) / 100,
-          fontes: fontesValidas.map((l) => ({ fichaId: l.fichaId, valor: Number(l.valor) })),
+          fontes: fontesValidas.map((l) => ({ fichaId: l.fichaId, valor: l.valor })),
           itens: itensSelecionados.map((i) => ({
             itemContratoId: i.id,
             quantidade: Number(quantidades[i.id]),
@@ -263,7 +265,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
           Novo Empenho
         </Button>
       </DialogTrigger>
-      <DialogContent className="flex max-h-[90vh] w-[90vw] max-w-[90vw] flex-col">
+      <DialogContent className="flex max-h-[90vh] w-[95vw] max-w-6xl flex-col">
         <DialogHeader>
           <DialogTitle>Novo Empenho</DialogTitle>
           <DialogDescription>
@@ -272,9 +274,11 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 space-y-6 overflow-y-auto pr-1">
+        {/* Respiro lateral (px-1) para o anel de foco dos campos não vazar da área
+            rolável e criar rolagem horizontal, o que alargava o diálogo. */}
+        <div className="-mx-1 min-w-0 flex-1 space-y-6 overflow-y-auto overflow-x-hidden px-1 py-1">
           {/* Dados gerais */}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-4 [&>*]:min-w-0">
             <div className="space-y-2">
               <Label htmlFor="emp-numero">Número do empenho *</Label>
               <Input
@@ -290,18 +294,16 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
             </div>
             <div className="space-y-2">
               <Label>Contrato *</Label>
-              <Select value={contratoId} onValueChange={setContratoId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione o contrato" />
-                </SelectTrigger>
-                <SelectContent>
-                  {contratos.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.numero} - {c.fornecedor.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Combobox
+                value={contratoId}
+                onValueChange={setContratoId}
+                placeholder="Selecione o contrato"
+                searchPlaceholder="Buscar por número ou fornecedor..."
+                options={contratos.map((c) => ({
+                  value: c.id,
+                  label: `${c.numero} - ${c.fornecedor.nome}`,
+                }))}
+              />
             </div>
             <div className="space-y-2">
               <Label>Tipo de unidade *</Label>
@@ -339,7 +341,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
                 size="sm"
                 disabled={!tipoUnidade}
                 onClick={() =>
-                  setFontes((f) => [...f, { chave: Date.now(), fichaId: "", valor: "" }])
+                  setFontes((f) => [...f, { chave: Date.now(), fichaId: "", valor: null }])
                 }
               >
                 <Plus className="mr-1 h-3 w-3" />
@@ -349,10 +351,13 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
             {fontes.map((linha) => {
               const ficha = fichaPorId.get(linha.fichaId);
               return (
-                <div key={linha.chave} className="grid grid-cols-1 items-end gap-3 md:grid-cols-12">
+                <div
+                  key={linha.chave}
+                  className="grid grid-cols-1 items-end gap-3 md:grid-cols-12 [&>*]:min-w-0"
+                >
                   <div className="space-y-1 md:col-span-7">
                     <Label className="text-xs">Ficha</Label>
-                    <Select
+                    <Combobox
                       value={linha.fichaId}
                       disabled={!tipoUnidade}
                       onValueChange={(v) =>
@@ -360,42 +365,29 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
                           f.map((l) => (l.chave === linha.chave ? { ...l, fichaId: v } : l))
                         )
                       }
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Selecione a ficha" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {fichasDoTipo.map((f) => (
-                          <SelectItem
-                            key={f.id}
-                            value={f.id}
-                            disabled={fichasUsadas.has(f.id) && f.id !== linha.fichaId}
-                          >
-                            {f.numero} · {rotuloFonte(f.fonteRecurso)} · {f.descricao} — saldo{" "}
-                            {formatarReais(f.saldoDisponivel)}
-                            {fontesBloqueadas.has(f.fonteRecurso) ? " (fonte já empenhada)" : ""}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      placeholder="Selecione a ficha"
+                      searchPlaceholder="Buscar por número, fonte ou descritivo..."
+                      options={fichasDoTipo.map((f) => ({
+                        value: f.id,
+                        label: `${f.numero} · ${rotuloFonte(f.fonteRecurso)} · ${f.descricao}`,
+                        description: `Saldo ${formatarReais(f.saldoDisponivel)}${
+                          fontesBloqueadas.has(f.fonteRecurso) ? " · fonte já empenhada" : ""
+                        }`,
+                        disabled: fichasUsadas.has(f.id) && f.id !== linha.fichaId,
+                      }))}
+                    />
                   </div>
                   <div className="space-y-1 md:col-span-4">
                     <Label className="text-xs">
                       Valor (R$){ficha ? ` · disponível ${formatarReais(ficha.saldoDisponivel)}` : ""}
                     </Label>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.01"
+                    <InputMoeda
                       value={linha.valor}
-                      onChange={(e) =>
+                      onValueChange={(v) =>
                         setFontes((f) =>
-                          f.map((l) =>
-                            l.chave === linha.chave ? { ...l, valor: e.target.value } : l
-                          )
+                          f.map((l) => (l.chave === linha.chave ? { ...l, valor: v } : l))
                         )
                       }
-                      placeholder="0,00"
                     />
                   </div>
                   <div className="md:col-span-1">

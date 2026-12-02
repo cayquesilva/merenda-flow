@@ -55,6 +55,7 @@ import { Progress } from "../ui/progress";
 
 import { BotaoExportar, OpcaoCsv } from "./BotaoExportar";
 import { dataBr, quantidadeComSinal, rotuloTipoMovimentacao } from "@/lib/csv";
+import { Combobox } from "@/components/ui/combobox";
 // Interfaces detalhadas para corresponder ao retorno da API
 interface ItemContratoRelatorio extends ItemContrato {
   unidadeMedida: UnidadeMedida;
@@ -363,23 +364,19 @@ export default function RelatorioMovimentacaoResponsavel() {
             {/* NOVO: Filtro por unidade */}
             <div>
               <Label htmlFor="unidade">Unidade</Label>
-              <Select
+              <Combobox
                 value={unidadeSelecionada}
                 onValueChange={setUnidadeSelecionada}
                 disabled={isLoading}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Todas as unidades" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todas as unidades</SelectItem>
-                  {unidades.map((unidade) => (
-                    <SelectItem key={unidade.id} value={unidade.id}>
-                      {unidade.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Todas as unidades"
+                options={[
+                  { value: "all", label: "Todas as unidades" },
+                  ...unidades.map((unidade) => ({
+                    value: unidade.id,
+                    label: unidade.nome,
+                  })),
+                ]}
+              />
             </div>
             {/* NOVO: Filtro por tipo de movimentação */}
             <div>

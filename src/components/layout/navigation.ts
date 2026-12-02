@@ -102,7 +102,7 @@ export const navigationItems: NavSection[] = [
       },
       { title: "Recibos", url: "/recibos", icon: Receipt, module: "recibos" },
       {
-        title: "Confirmações",
+        title: "Consolidação de Pedidos",
         url: "/confirmacoes",
         icon: CheckCircle,
         module: "confirmacao_relatorio",

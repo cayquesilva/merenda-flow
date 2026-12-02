@@ -45,6 +45,7 @@ interface ContratoDialogProps {
 }
 
 import { useAuth } from "@/contexts/AuthContext";
+import { Combobox } from "@/components/ui/combobox";
 
 export function ContratoDialog({
   contrato,
@@ -426,24 +427,18 @@ export function ContratoDialog({
               </div>
               <div>
                 <Label htmlFor="fornecedor">Fornecedor *</Label>
-                <Select
+                <Combobox
                   value={formData.fornecedorId}
                   onValueChange={(value) =>
                     setFormData({ ...formData, fornecedorId: value })
                   }
                   disabled={isSubmitting}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione o fornecedor" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {fornecedores.map((fornecedor) => (
-                      <SelectItem key={fornecedor.id} value={fornecedor.id}>
-                        {fornecedor.nome}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  placeholder="Selecione o fornecedor"
+                  options={fornecedores.map((fornecedor) => ({
+                    value: fornecedor.id,
+                    label: fornecedor.nome,
+                  }))}
+                />
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -532,27 +527,18 @@ export function ContratoDialog({
                           </div>
                           <div>
                             <Label>Unidade de Medida *</Label>
-                            <Select
+                            <Combobox
                               value={item.unidadeMedidaId || ""}
                               onValueChange={(value) =>
                                 atualizarItem(index, "unidadeMedidaId", value)
                               }
                               disabled={isSubmitting || (isEdicao && !isAdmin)}
-                            >
-                              <SelectTrigger>
-                                <SelectValue placeholder="Selecionar" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {unidadesMedida.map((unidade) => (
-                                  <SelectItem
-                                    key={unidade.id}
-                                    value={unidade.id}
-                                  >
-                                    {unidade.sigla} - {unidade.nome}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
+                              placeholder="Selecionar"
+                              options={unidadesMedida.map((unidade) => ({
+                                value: unidade.id,
+                                label: `${unidade.sigla} - ${unidade.nome}`,
+                              }))}
+                            />
                           </div>
 
                           {/* NOVO: Campo condicional para Gramagem do Pacote */}

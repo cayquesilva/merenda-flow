@@ -222,7 +222,7 @@ export default function ImprimirRecibosPedido() {
         <h2 className="text-2xl font-bold text-destructive mb-2">Erro</h2>
         <p className="text-lg text-muted-foreground mb-4">{error}</p>
         <Button onClick={() => navigate("/confirmacoes")}>
-          Voltar para Confirmações
+          Voltar para Consolidação de Pedidos
         </Button>
       </div>
     );
@@ -239,7 +239,7 @@ export default function ImprimirRecibosPedido() {
           Não foram encontrados recibos para este pedido.
         </p>
         <Button onClick={() => navigate("/confirmacoes")}>
-          Voltar para Confirmações
+          Voltar para Consolidação de Pedidos
         </Button>
       </div>
     );

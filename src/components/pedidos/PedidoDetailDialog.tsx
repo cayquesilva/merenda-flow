@@ -21,6 +21,11 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
   Eye,
   Package,
   Building2,
@@ -30,44 +35,75 @@ import {
   Search,
   Layers,
   Printer,
+  ChevronRight,
 } from "lucide-react";
 import { Pedido } from "@/types";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { GerarRecibosPedidoDialog } from "@/components/recibos/GerarRecibosPedidoDialog";
+
+const STATUS_RECIBO: Record<string, string> = {
+  pendente: "Pendente",
+  confirmado: "Confirmado",
+  parcial: "Parcial",
+  rejeitado: "Rejeitado",
+  ajustado: "Ajustado",
+  complementar: "Complementar",
+};
+const rotuloStatusRecibo = (status: string) => STATUS_RECIBO[status] ?? status;
 
 interface PedidoDetailDialogProps {
   pedidoId: string;
+  /** Chamado quando o pedido muda pelo diálogo (ex.: recibos gerados). */
+  onPedidoAtualizado?: () => void;
 }
 
-export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
+export function PedidoDetailDialog({
+  pedidoId,
+  onPedidoAtualizado,
+}: PedidoDetailDialogProps) {
   const [open, setOpen] = useState(false);
   const [pedido, setPedido] = useState<Pedido | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [buscaItemOuEscola, setBuscaItemOuEscola] = useState("");
+  // O pedido mudou com o diálogo aberto: a lista é avisada só ao fechar, pois
+  // recarregá-la antes desmontaria o diálogo.
+  const [alterado, setAlterado] = useState(false);
+  const { hasPermission } = useAuth();
+
+  const handleOpenChange = (aberto: boolean) => {
+    setOpen(aberto);
+    if (!aberto && alterado) {
+      setAlterado(false);
+      onPedidoAtualizado?.();
+    }
+  };
+
+  // silencioso: recarrega sem o indicador de carregamento (mantém a aba aberta).
+  const carregarPedido = useCallback(async (silencioso = false) => {
+    if (!silencioso) setIsLoading(true);
+    try {
+      const response = await fetch(
+        `${
+          import.meta.env.VITE_API_URL || "http://localhost:3001"
+        }/api/pedidos/${pedidoId}`
+      );
+      if (!response.ok) throw new Error("Falha ao buscar detalhes do pedido.");
+      setPedido(await response.json());
+    } catch (error) {
+      console.error("Erro ao buscar detalhes:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [pedidoId]);
 
   useEffect(() => {
     if (open && pedidoId) {
-      const fetchPedidoDetails = async () => {
-        setIsLoading(true);
-        try {
-          const response = await fetch(
-            `${
-              import.meta.env.VITE_API_URL || "http://localhost:3001"
-            }/api/pedidos/${pedidoId}`
-          );
-          if (!response.ok)
-            throw new Error("Falha ao buscar detalhes do pedido.");
-          setPedido(await response.json());
-        } catch (error) {
-          console.error("Erro ao buscar detalhes:", error);
-        } finally {
-          setIsLoading(false);
-        }
-      };
-      fetchPedidoDetails();
+      carregarPedido();
     } else if (!open) {
       setBuscaItemOuEscola("");
     }
-  }, [open, pedidoId]);
+  }, [open, pedidoId, carregarPedido]);
 
   const consolidadoPorProduto = useMemo(() => {
     if (!pedido) return [];
@@ -78,18 +114,22 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
         nome: string;
         sigla: string;
         valorUnitario: number;
-        quantidadeTotal: number;
-        totalEscolas: number;
+        quantidadePedida: number;
+        // Soma do recebido nas confirmações de recebimento das unidades.
+        quantidadeEntregue: number;
+        totalUnidades: number;
         subtotal: number;
       }
     >();
 
     for (const item of pedido.itens) {
       const key = item.itemContrato.id;
+      const entregue = item.quantidadeEntregue ?? 0;
       const atual = mapa.get(key);
       if (atual) {
-        atual.quantidadeTotal += item.quantidade;
-        atual.totalEscolas += 1;
+        atual.quantidadePedida += item.quantidade;
+        atual.quantidadeEntregue += entregue;
+        atual.totalUnidades += 1;
         atual.subtotal += item.quantidade * item.itemContrato.valorUnitario;
       } else {
         mapa.set(key, {
@@ -97,8 +137,9 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
           nome: item.itemContrato.nome,
           sigla: item.itemContrato.unidadeMedida.sigla,
           valorUnitario: item.itemContrato.valorUnitario,
-          quantidadeTotal: item.quantidade,
-          totalEscolas: 1,
+          quantidadePedida: item.quantidade,
+          quantidadeEntregue: entregue,
+          totalUnidades: 1,
           subtotal: item.quantidade * item.itemContrato.valorUnitario,
         });
       }
@@ -109,19 +150,59 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
     );
   }, [pedido]);
 
-  const itensFiltrados = useMemo(() => {
+  // Itens agrupados por unidade educacional, com os recibos de cada unidade.
+  const unidadesDoPedido = useMemo(() => {
     if (!pedido) return [];
+    const mapa = new Map<
+      string,
+      {
+        unidade: Pedido["itens"][number]["unidadeEducacional"];
+        itens: Pedido["itens"];
+        subtotal: number;
+        recibos: NonNullable<Pedido["recibos"]>;
+      }
+    >();
+    for (const item of pedido.itens) {
+      const id = item.unidadeEducacional.id;
+      let grupo = mapa.get(id);
+      if (!grupo) {
+        grupo = {
+          unidade: item.unidadeEducacional,
+          itens: [],
+          subtotal: 0,
+          recibos: (pedido.recibos ?? []).filter(
+            (r) => r.unidadeEducacionalId === id
+          ),
+        };
+        mapa.set(id, grupo);
+      }
+      grupo.itens.push(item);
+      grupo.subtotal += item.quantidade * item.itemContrato.valorUnitario;
+    }
+    return Array.from(mapa.values()).sort((a, b) =>
+      a.unidade.nome.localeCompare(b.unidade.nome, "pt-BR")
+    );
+  }, [pedido]);
+
+  // Busca por unidade (nome ou código) ou por produto; na busca por produto,
+  // a unidade aparece só com os itens encontrados.
+  const unidadesFiltradas = useMemo(() => {
     const termo = buscaItemOuEscola.trim().toLowerCase();
-    if (!termo) return pedido.itens.slice(0, 150);
-    return pedido.itens
-      .filter(
-        (item) =>
-          item.itemContrato.nome.toLowerCase().includes(termo) ||
-          item.unidadeEducacional.nome.toLowerCase().includes(termo) ||
-          item.unidadeEducacional.codigo.toLowerCase().includes(termo)
-      )
-      .slice(0, 200);
-  }, [pedido, buscaItemOuEscola]);
+    if (!termo) return unidadesDoPedido;
+    return unidadesDoPedido.flatMap((grupo) => {
+      const { nome, codigo } = grupo.unidade;
+      if (
+        nome.toLowerCase().includes(termo) ||
+        codigo.toLowerCase().includes(termo)
+      ) {
+        return [grupo];
+      }
+      const itens = grupo.itens.filter((i) =>
+        i.itemContrato.nome.toLowerCase().includes(termo)
+      );
+      return itens.length > 0 ? [{ ...grupo, itens }] : [];
+    });
+  }, [unidadesDoPedido, buscaItemOuEscola]);
 
   const getStatusBadge = (status: string) => {
     const variants = {
@@ -167,8 +248,9 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
           <tr>
             <td style="text-align: center;">${idx + 1}</td>
             <td>${prod.nome}</td>
-            <td style="text-align: center;">${prod.totalEscolas}</td>
-            <td style="text-align: right; font-weight: bold;">${prod.quantidadeTotal.toLocaleString("pt-BR")} ${prod.sigla}</td>
+            <td style="text-align: center;">${prod.totalUnidades}</td>
+            <td style="text-align: right; font-weight: bold;">${prod.quantidadePedida.toLocaleString("pt-BR")} ${prod.sigla}</td>
+            <td style="text-align: right;">${prod.quantidadeEntregue.toLocaleString("pt-BR")} ${prod.sigla}</td>
             <td style="text-align: right;">${formatarMoeda(prod.valorUnitario)}</td>
             <td style="text-align: right; font-weight: bold;">${formatarMoeda(prod.subtotal)}</td>
           </tr>
@@ -391,8 +473,9 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                 <tr>
                   <th style="width: 40px; text-align: center;">#</th>
                   <th>Produto</th>
-                  <th style="width: 110px; text-align: center;">Escolas Atendidas</th>
-                  <th style="width: 120px; text-align: right;">Qtd. Total</th>
+                  <th style="width: 100px; text-align: center;">Unidades Atendidas</th>
+                  <th style="width: 110px; text-align: right;">Qtd. Pedida</th>
+                  <th style="width: 110px; text-align: right;">Qtd. Entregue</th>
                   <th style="width: 100px; text-align: right;">Valor Unit.</th>
                   <th style="width: 120px; text-align: right;">Subtotal</th>
                 </tr>
@@ -440,7 +523,7 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm">
           <Eye className="h-3 w-3 mr-1" />
@@ -562,9 +645,9 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                     <Layers className="h-4 w-4 mr-2" />
                     Consolidado por Produto ({consolidadoPorProduto.length})
                   </TabsTrigger>
-                  <TabsTrigger value="escolas">
+                  <TabsTrigger value="unidades">
                     <Building2 className="h-4 w-4 mr-2" />
-                    Distribuição por Escola ({pedido.itens.length})
+                    Distribuição por Unidade ({unidadesDoPedido.length})
                   </TabsTrigger>
                 </TabsList>
 
@@ -579,10 +662,13 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                           <TableRow>
                             <TableHead>Produto</TableHead>
                             <TableHead className="text-right">
-                              Escolas Atendidas
+                              Unidades Atendidas
                             </TableHead>
                             <TableHead className="text-right">
-                              Qtd. Consolidada
+                              Qtd. Pedida
+                            </TableHead>
+                            <TableHead className="text-right">
+                              Qtd. Entregue
                             </TableHead>
                             <TableHead className="text-right">
                               Valor Unitário
@@ -597,10 +683,22 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                                 {prod.nome}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                {prod.totalEscolas}
+                                {prod.totalUnidades}
                               </TableCell>
                               <TableCell className="text-right font-bold font-mono">
-                                {prod.quantidadeTotal.toLocaleString("pt-BR")}{" "}
+                                {prod.quantidadePedida.toLocaleString("pt-BR")}{" "}
+                                <span className="text-xs font-normal text-muted-foreground">
+                                  {prod.sigla}
+                                </span>
+                              </TableCell>
+                              <TableCell
+                                className={`text-right font-mono ${
+                                  prod.quantidadeEntregue + 1e-9 < prod.quantidadePedida
+                                    ? "text-muted-foreground"
+                                    : "text-green-600 font-semibold"
+                                }`}
+                              >
+                                {prod.quantidadeEntregue.toLocaleString("pt-BR")}{" "}
                                 <span className="text-xs font-normal text-muted-foreground">
                                   {prod.sigla}
                                 </span>
@@ -626,7 +724,7 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                 </TabsContent>
 
                 <TabsContent
-                  value="escolas"
+                  value="unidades"
                   className="mt-3 flex-1 min-h-0 overflow-hidden data-[state=active]:flex data-[state=active]:flex-col"
                 >
                   <Card className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -634,66 +732,143 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         <CardTitle className="flex items-center gap-2 text-base">
                           <Package className="h-4 w-4" />
-                          Itens por Escola ({pedido.itens.length})
+                          Itens por Unidade ({unidadesDoPedido.length} unidades)
                         </CardTitle>
-                        <div className="relative w-full sm:w-72">
-                          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                          <Input
-                            placeholder="Buscar por escola ou produto..."
-                            value={buscaItemOuEscola}
-                            onChange={(e) => setBuscaItemOuEscola(e.target.value)}
-                            className="pl-9 h-8"
-                          />
+                        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+                          <div className="relative w-full sm:w-64">
+                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                            <Input
+                              placeholder="Buscar por unidade ou produto..."
+                              value={buscaItemOuEscola}
+                              onChange={(e) => setBuscaItemOuEscola(e.target.value)}
+                              className="pl-9 h-8"
+                            />
+                          </div>
+                          {(pedido.recibos?.length ?? 0) > 0 ? (
+                            <Badge variant="outline" className="h-8 shrink-0 justify-center">
+                              {pedido.recibos!.length} recibos gerados
+                            </Badge>
+                          ) : (
+                            hasPermission("recibos", "create") &&
+                            (pedido.status === "pendente" ||
+                              pedido.status === "confirmado") && (
+                              <GerarRecibosPedidoDialog
+                                pedidoId={pedido.id}
+                                numeroPedido={pedido.numero}
+                                dataEntregaPrevista={pedido.dataEntregaPrevista}
+                                totalUnidades={unidadesDoPedido.length}
+                                onSuccess={() => {
+                                  carregarPedido(true);
+                                  setAlterado(true);
+                                }}
+                              />
+                            )
+                          )}
                         </div>
                       </div>
                     </CardHeader>
                     <CardContent className="p-3 flex-1 min-h-0 overflow-y-auto space-y-2">
-                      {itensFiltrados.map((item) => (
-                        <Card key={item.id} className="p-3">
-                          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-center">
-                            <div className="md:col-span-2">
-                              <h4 className="font-medium text-sm">
-                                {item.itemContrato.nome}
-                              </h4>
-                              <div className="flex items-center gap-1.5 mt-1">
-                                <Building2 className="h-3 w-3 text-muted-foreground" />
-                                <span className="text-xs text-muted-foreground">
-                                  {item.unidadeEducacional.nome} (
-                                  {item.unidadeEducacional.codigo})
-                                </span>
+                      {unidadesFiltradas.map((grupo) => {
+                        const recibo = grupo.recibos[grupo.recibos.length - 1];
+                        return (
+                          <Collapsible
+                            key={grupo.unidade.id}
+                            className="rounded-lg border bg-card"
+                          >
+                            <CollapsibleTrigger className="group flex w-full items-center gap-3 rounded-lg p-3 text-left hover:bg-muted/50">
+                              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+                              <Building2 className="h-4 w-4 shrink-0 text-muted-foreground" />
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-medium">
+                                  {grupo.unidade.nome}
+                                </p>
+                                <p className="text-xs text-muted-foreground">
+                                  {grupo.unidade.codigo} · {grupo.itens.length}{" "}
+                                  {grupo.itens.length === 1 ? "item" : "itens"}
+                                </p>
                               </div>
-                            </div>
-                            <div>
-                              <span className="text-xs text-muted-foreground">
-                                Quantidade:
-                              </span>
-                              <p className="font-medium text-sm">
-                                {item.quantidade.toLocaleString("pt-BR")}{" "}
-                                {item.itemContrato.unidadeMedida.sigla}
-                              </p>
-                            </div>
-                            <div className="text-right">
-                              <div className="text-xs text-muted-foreground">
-                                Subtotal
-                              </div>
-                              <div className="text-sm font-bold">
-                                {(
-                                  item.quantidade *
-                                  item.itemContrato.valorUnitario
-                                ).toLocaleString("pt-BR", {
+                              {recibo && (
+                                <Badge
+                                  variant={
+                                    recibo.status === "pendente" ? "secondary" : "default"
+                                  }
+                                  className="hidden shrink-0 sm:inline-flex"
+                                >
+                                  Recibo: {rotuloStatusRecibo(recibo.status)}
+                                </Badge>
+                              )}
+                              <span className="shrink-0 text-sm font-bold">
+                                {grupo.subtotal.toLocaleString("pt-BR", {
                                   style: "currency",
                                   currency: "BRL",
                                 })}
+                              </span>
+                            </CollapsibleTrigger>
+                            <CollapsibleContent>
+                              <div className="border-t px-3 pb-2">
+                                <Table>
+                                  <TableHeader>
+                                    <TableRow>
+                                      <TableHead>Produto</TableHead>
+                                      <TableHead className="text-right">
+                                        Qtd. Pedida
+                                      </TableHead>
+                                      <TableHead className="text-right">
+                                        Qtd. Entregue
+                                      </TableHead>
+                                      <TableHead className="text-right">
+                                        Subtotal
+                                      </TableHead>
+                                    </TableRow>
+                                  </TableHeader>
+                                  <TableBody>
+                                    {grupo.itens.map((item) => (
+                                      <TableRow key={item.id}>
+                                        <TableCell className="font-medium">
+                                          {item.itemContrato.nome}
+                                        </TableCell>
+                                        <TableCell className="text-right">
+                                          {item.quantidade.toLocaleString("pt-BR")}{" "}
+                                          {item.itemContrato.unidadeMedida.sigla}
+                                        </TableCell>
+                                        <TableCell className="text-right">
+                                          {(item.quantidadeEntregue ?? 0).toLocaleString(
+                                            "pt-BR"
+                                          )}{" "}
+                                          {item.itemContrato.unidadeMedida.sigla}
+                                        </TableCell>
+                                        <TableCell className="text-right">
+                                          {(
+                                            item.quantidade *
+                                            item.itemContrato.valorUnitario
+                                          ).toLocaleString("pt-BR", {
+                                            style: "currency",
+                                            currency: "BRL",
+                                          })}
+                                        </TableCell>
+                                      </TableRow>
+                                    ))}
+                                  </TableBody>
+                                </Table>
+                                {grupo.recibos.length > 0 && (
+                                  <p className="pt-2 text-xs text-muted-foreground">
+                                    Recibos:{" "}
+                                    {grupo.recibos
+                                      .map(
+                                        (r) =>
+                                          `${r.numero} (${rotuloStatusRecibo(r.status)})`
+                                      )
+                                      .join(" · ")}
+                                  </p>
+                                )}
                               </div>
-                            </div>
-                          </div>
-                        </Card>
-                      ))}
-                      {pedido.itens.length > itensFiltrados.length && (
-                        <p className="text-xs text-center text-muted-foreground py-2">
-                          Exibindo {itensFiltrados.length} de{" "}
-                          {pedido.itens.length} registros. Utilize a busca acima
-                          para filtrar uma escola ou produto específico.
+                            </CollapsibleContent>
+                          </Collapsible>
+                        );
+                      })}
+                      {unidadesFiltradas.length === 0 && (
+                        <p className="text-sm text-center text-muted-foreground py-6">
+                          Nenhuma unidade ou produto encontrado.
                         </p>
                       )}
                     </CardContent>
@@ -719,7 +894,7 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                   <Printer className="h-4 w-4 mr-2" />
                   Gerar PDF do Pedido
                 </Button>
-                <Button variant="outline" onClick={() => setOpen(false)}>
+                <Button variant="outline" onClick={() => handleOpenChange(false)}>
                   Fechar
                 </Button>
               </div>
