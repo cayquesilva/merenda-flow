@@ -16,6 +16,7 @@ import {
   Mic,
   LogIn,
   BookOpen,
+  Landmark,
   type LucideIcon,
 } from "lucide-react";
 
@@ -61,6 +62,13 @@ export const navigationItems: NavSection[] = [
         url: "/unidades",
         icon: Building2,
         module: "unidades",
+      },
+      {
+        title: "Fichas Financeiras",
+        shortTitle: "Fichas",
+        url: "/fichas",
+        icon: Landmark,
+        module: "fichas",
       },
       {
         title: "Contratos",

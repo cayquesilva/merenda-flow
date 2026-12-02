@@ -14,6 +14,7 @@ import multer from "multer";
 import xlsx from "xlsx";
 import { registrarAssistente } from "./assistente";
 import { registrarAuditoria, auditoriaDoRequest, intervaloDatas } from "./auditoria";
+import { registrarFinanceiro } from "./financeiro";
 import { registrarOfficeHealth } from "./health";
 
 dotenv.config();
@@ -8116,6 +8117,14 @@ registrarAssistente({
   prisma,
   authenticateToken: authenticateToken as unknown as RequestHandler,
   requireAdmin: requireAdmin as unknown as RequestHandler,
+  requireCategoria: requireCategoria as unknown as (...c: string[]) => RequestHandler,
+});
+
+// Fichas financeiras (QDD) e empenhos (administração e financeiro).
+registrarFinanceiro({
+  app,
+  prisma,
+  authenticateToken: authenticateToken as unknown as RequestHandler,
   requireCategoria: requireCategoria as unknown as (...c: string[]) => RequestHandler,
 });
 
