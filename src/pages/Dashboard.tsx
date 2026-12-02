@@ -36,8 +36,11 @@ interface DashboardMetrics {
   eficienciaEntrega: number;
 }
 
+// Item de empenho ativo com pouco saldo: saldoAtual/quantidadeOriginal são o
+// saldo e a quantidade empenhada.
 interface ItemComSaldoBaixo extends ItemContrato {
   unidadeMedida: UnidadeMedida; // Incluindo a unidade de medida para exibição
+  empenho?: { numero: string; tipoUnidade: "creche" | "escola" };
 }
 
 // Corrigido: Usando Omit para sobrescrever a propriedade 'fornecedor'
@@ -189,7 +192,7 @@ export default function Dashboard() {
               Itens com Saldo Baixo
             </CardTitle>
             <CardDescription>
-              Itens com menos de 20% do saldo original
+              Itens de empenhos ativos com menos de 20% do saldo empenhado
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -223,6 +226,12 @@ export default function Dashboard() {
                       <p className="text-xs text-muted-foreground font-medium">
                         {item.saldoAtual} de {item.quantidadeOriginal}{" "}
                         {item.unidadeMedida.sigla}
+                        {item.empenho &&
+                          ` · Empenho ${item.empenho.numero} (${
+                            item.empenho.tipoUnidade === "creche"
+                              ? "Creches"
+                              : "Escolas"
+                          })`}
                       </p>
                     </div>
                   );

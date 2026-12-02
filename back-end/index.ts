@@ -6699,36 +6699,34 @@ app.get("/api/dashboard-data", async (req: Request, res: Response) => {
     }
 
     // Alertas e Informações Importantes
-    // Itens com Saldo Baixo
-    const allItemsContrato = await prisma.itemContrato.findMany({
-      where: {
-        quantidadeOriginal: { gt: 0 },
-      },
+    // Itens com Saldo Baixo: o estoque disponível para pedidos é o dos empenhos
+    // ativos, então o alerta compara o saldo de cada item empenhado com o total
+    // empenhado. Mantém o formato (id, nome, saldoAtual, quantidadeOriginal,
+    // unidadeMedida) esperado pelo dashboard.
+    const itensEmpenhados = await prisma.itemEmpenho.findMany({
+      where: { quantidade: { gt: 0 }, empenho: { status: "ativo" } },
       include: {
-        unidadeMedida: true,
-        // Adicionado include para contrato e fornecedor
-        contrato: {
-          select: {
-            fornecedor: {
-              select: {
-                nome: true, // Apenas o nome do fornecedor é necessário
-              },
-            },
+        empenho: { select: { numero: true, tipoUnidade: true } },
+        itemContrato: {
+          include: {
+            unidadeMedida: true,
+            contrato: { select: { fornecedor: { select: { nome: true } } } },
           },
         },
       },
     });
 
-    const itensComSaldoBaixo = allItemsContrato
-      .filter((item) => {
-        return item.saldoAtual / item.quantidadeOriginal < 0.2;
-      })
-      .sort(
-        (a, b) =>
-          a.saldoAtual / a.quantidadeOriginal -
-          b.saldoAtual / b.quantidadeOriginal
-      )
-      .slice(0, 3); // Limitar a 3 para o dashboard
+    const itensComSaldoBaixo = itensEmpenhados
+      .filter((item) => item.saldo / item.quantidade < 0.2)
+      .sort((a, b) => a.saldo / a.quantidade - b.saldo / b.quantidade)
+      .slice(0, 3) // Limitar a 3 para o dashboard
+      .map((item) => ({
+        ...item.itemContrato,
+        id: item.id,
+        saldoAtual: item.saldo,
+        quantidadeOriginal: item.quantidade,
+        empenho: item.empenho,
+      }));
 
     // Contratos Próximos do Vencimento (30 dias)
     const today = new Date();
