@@ -28,6 +28,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import SignatureCanvas from "react-signature-canvas";
 import { apiService } from "@/services/api"; // 1. Importe a apiService
+import { useAuth } from "@/contexts/AuthContext";
 
 // Interfaces...
 interface UnidadeMedidaSigla {
@@ -109,6 +110,13 @@ interface ItemConfirmacaoForm {
 export default function ConfirmacaoRecebimento() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { hasPermission } = useAuth();
+  // A lista de recibos fica na Consolidação de Pedidos; quem não a acessa
+  // (comissão de recebimento, nutricionistas externas) volta ao início.
+  const voltar = () =>
+    navigate(
+      hasPermission("confirmacao_relatorio", "read") ? "/confirmacoes" : "/"
+    );
   const { toast } = useToast();
 
   const [recibo, setRecibo] = useState<ReciboConfirmacaoBackend | null>(null);
@@ -328,7 +336,7 @@ export default function ConfirmacaoRecebimento() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Falha ao confirmar.");
       toast({ title: "Recebimento confirmado!", description: data.message });
-      navigate(`/recibos`);
+      voltar();
     } catch (err) {
       toast({
         title: "Erro",
@@ -357,7 +365,7 @@ export default function ConfirmacaoRecebimento() {
           </CardHeader>
           <CardContent>
             <p className="text-muted-foreground">{error}</p>
-            <Button onClick={() => navigate("/recibos")} className="mt-4">
+            <Button onClick={voltar} className="mt-4">
               Voltar
             </Button>
           </CardContent>
@@ -693,7 +701,7 @@ export default function ConfirmacaoRecebimento() {
       <div className="flex gap-4 justify-end">
         <Button
           variant="outline"
-          onClick={() => navigate("/recibos")}
+          onClick={voltar}
           disabled={isLoading}
         >
           Cancelar
