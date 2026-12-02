@@ -42,6 +42,7 @@ import {
 
 import { BotaoExportar, OpcaoCsv } from "./BotaoExportar";
 import { dataBr } from "@/lib/csv";
+import { Combobox } from "@/components/ui/combobox";
 // Interface para os itens do relatório de conformidade, estendendo Recibo
 interface ReciboConformidadeDetalhado extends Recibo {
   totalItens: number;
@@ -262,23 +263,18 @@ export function RelatorioConformidade() {
             </div>
             <div>
               <Label htmlFor="unidade">Unidade (Opcional)</Label>
-              <Select
+              <Combobox
                 value={unidadeSelecionada}
                 onValueChange={setUnidadeSelecionada}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Todas as unidades" />
-                </SelectTrigger>
-                <SelectContent>
-                  {/* Alterado o valor de "" para "all" */}
-                  <SelectItem value="all">Todas as unidades</SelectItem>
-                  {unidades.map((unidade) => (
-                    <SelectItem key={unidade.id} value={unidade.id}>
-                      {unidade.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Todas as unidades"
+                options={[
+                  { value: "all", label: "Todas as unidades" },
+                  ...unidades.map((unidade) => ({
+                    value: unidade.id,
+                    label: unidade.nome,
+                  })),
+                ]}
+              />
             </div>
             <div className="flex flex-wrap items-end gap-2 md:col-span-full">
               <Button onClick={gerarRelatorio} disabled={isLoading}>

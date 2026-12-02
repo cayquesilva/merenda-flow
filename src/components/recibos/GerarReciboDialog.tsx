@@ -10,13 +10,6 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Table,
   TableBody,
   TableCell,
@@ -30,6 +23,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QrCode, Package, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Pedido } from "@/types";
+import { Combobox } from "@/components/ui/combobox";
 
 interface PedidoParaRecibo {
   id: string;
@@ -211,21 +205,15 @@ export function GerarReciboDialog({ onSuccess }: GerarReciboDialogProps) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 shrink-0">
               <div>
                 <Label htmlFor="pedido">Pedido *</Label>
-                <Select
+                <Combobox
                   value={selectedPedidoId}
                   onValueChange={handleSelecionarPedido}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione um pedido confirmado" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {pedidosDisponiveis.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.numero} - {p.contrato.fornecedor.nome}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  placeholder="Selecione um pedido confirmado"
+                  options={pedidosDisponiveis.map((p) => ({
+                    value: p.id,
+                    label: `${p.numero} - ${p.contrato.fornecedor.nome}`,
+                  }))}
+                />
               </div>
               <div>
                 <Label htmlFor="dataEntrega">Prazo de Entrega *</Label>

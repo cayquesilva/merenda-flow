@@ -75,6 +75,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { TablePagination } from "@/components/ui/table-pagination";
+import { Combobox } from "@/components/ui/combobox";
 
 interface EstoqueDetalhado {
   id: string;
@@ -376,26 +377,20 @@ function MovimentacaoDialog({
           {formData.tipo === "remanejamento" && (
             <div>
               <Label htmlFor="unidadeDestino">Unidade de Destino *</Label>
-              <Select
+              <Combobox
                 value={formData.unidadeDestinoId}
                 onValueChange={(value) =>
                   setFormData({ ...formData, unidadeDestinoId: value })
                 }
                 disabled={isSubmitting}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione a unidade de destino" />
-                </SelectTrigger>
-                <SelectContent>
-                  {unidades
-                    .filter((u) => u.id !== estoque?.unidadeEducacionalId)
-                    .map((unidade) => (
-                      <SelectItem key={unidade.id} value={unidade.id}>
-                        {unidade.nome}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
+                placeholder="Selecione a unidade de destino"
+                options={unidades
+                  .filter((u) => u.id !== estoque?.unidadeEducacionalId)
+                  .map((unidade) => ({
+                    value: unidade.id,
+                    label: unidade.nome,
+                  }))}
+              />
             </div>
           )}
 

@@ -16,13 +16,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { Upload, Download, Loader2, FileCheck2, AlertCircle } from "lucide-react";
 import { apiService } from "@/services/api";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Combobox } from "@/components/ui/combobox";
 
 interface ContratoDaLista {
     id: string;
@@ -113,12 +107,15 @@ export function ImportPercapitaDialog({ onSuccess }: ImportPercapitaDialogProps)
             <div className="p-4 border rounded-md space-y-3">
                 <h4 className="font-semibold">Passo 1: Baixar o Modelo</h4>
                 <p className="text-sm text-muted-foreground">Selecione um contrato ativo para gerar uma planilha com todos os seus itens e as percápitas atuais.</p>
-                <Select onValueChange={setSelectedContratoId} value={selectedContratoId ?? ""}>
-                    <SelectTrigger><SelectValue placeholder="Selecione o contrato..." /></SelectTrigger>
-                    <SelectContent>
-                        {contratos.map(c => <SelectItem key={c.id} value={c.id}>{c.numero} - {c.fornecedor.nome}</SelectItem>)}
-                    </SelectContent>
-                </Select>
+                <Combobox
+                  value={selectedContratoId ?? ""}
+                  onValueChange={setSelectedContratoId}
+                  placeholder="Selecione o contrato..."
+                  options={contratos.map((c) => ({
+                    value: c.id,
+                    label: `${c.numero} - ${c.fornecedor.nome}`,
+                  }))}
+                />
                  <Button variant="secondary" className="w-full" onClick={handleDownloadTemplate} disabled={!selectedContratoId}>
                     <Download className="mr-2 h-4 w-4" />
                     Baixar Planilha Modelo

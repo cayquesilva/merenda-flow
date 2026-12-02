@@ -12,6 +12,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { InputMoeda } from "@/components/ui/input-moeda";
+import { Combobox } from "@/components/ui/combobox";
 import { Textarea } from "@/components/ui/textarea";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Badge } from "@/components/ui/badge";
@@ -293,18 +294,16 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
             </div>
             <div className="space-y-2">
               <Label>Contrato *</Label>
-              <Select value={contratoId} onValueChange={setContratoId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione o contrato" />
-                </SelectTrigger>
-                <SelectContent>
-                  {contratos.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.numero} - {c.fornecedor.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Combobox
+                value={contratoId}
+                onValueChange={setContratoId}
+                placeholder="Selecione o contrato"
+                searchPlaceholder="Buscar por número ou fornecedor..."
+                options={contratos.map((c) => ({
+                  value: c.id,
+                  label: `${c.numero} - ${c.fornecedor.nome}`,
+                }))}
+              />
             </div>
             <div className="space-y-2">
               <Label>Tipo de unidade *</Label>
@@ -358,7 +357,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
                 >
                   <div className="space-y-1 md:col-span-7">
                     <Label className="text-xs">Ficha</Label>
-                    <Select
+                    <Combobox
                       value={linha.fichaId}
                       disabled={!tipoUnidade}
                       onValueChange={(v) =>
@@ -366,24 +365,17 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
                           f.map((l) => (l.chave === linha.chave ? { ...l, fichaId: v } : l))
                         )
                       }
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Selecione a ficha" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {fichasDoTipo.map((f) => (
-                          <SelectItem
-                            key={f.id}
-                            value={f.id}
-                            disabled={fichasUsadas.has(f.id) && f.id !== linha.fichaId}
-                          >
-                            {f.numero} · {rotuloFonte(f.fonteRecurso)} · {f.descricao} — saldo{" "}
-                            {formatarReais(f.saldoDisponivel)}
-                            {fontesBloqueadas.has(f.fonteRecurso) ? " (fonte já empenhada)" : ""}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      placeholder="Selecione a ficha"
+                      searchPlaceholder="Buscar por número, fonte ou descritivo..."
+                      options={fichasDoTipo.map((f) => ({
+                        value: f.id,
+                        label: `${f.numero} · ${rotuloFonte(f.fonteRecurso)} · ${f.descricao}`,
+                        description: `Saldo ${formatarReais(f.saldoDisponivel)}${
+                          fontesBloqueadas.has(f.fonteRecurso) ? " · fonte já empenhada" : ""
+                        }`,
+                        disabled: fichasUsadas.has(f.id) && f.id !== linha.fichaId,
+                      }))}
+                    />
                   </div>
                   <div className="space-y-1 md:col-span-4">
                     <Label className="text-xs">

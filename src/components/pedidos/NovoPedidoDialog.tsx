@@ -9,14 +9,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
+import { Combobox } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -819,49 +813,39 @@ export function NovoPedidoDialog({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <Label htmlFor="contrato">Contrato *</Label>
-                <Select
+                <Combobox
+                  id="contrato"
                   value={selectedContratoId}
                   onValueChange={handleSelecionarContrato}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione um contrato" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {contratos.map((contrato) => (
-                      <SelectItem key={contrato.id} value={contrato.id}>
-                        {contrato.numero} - {contrato.fornecedor.nome}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  placeholder="Selecione um contrato"
+                  searchPlaceholder="Buscar por número ou fornecedor..."
+                  options={contratos.map((contrato) => ({
+                    value: contrato.id,
+                    label: `${contrato.numero} - ${contrato.fornecedor.nome}`,
+                  }))}
+                />
               </div>
               <div>
                 <Label htmlFor="empenho">Empenho *</Label>
-                <Select
+                <Combobox
+                  id="empenho"
                   value={empenhoSelecionado?.id ?? ""}
                   onValueChange={handleSelecionarEmpenho}
                   disabled={!selectedContratoId}
-                >
-                  <SelectTrigger id="empenho">
-                    <SelectValue
-                      placeholder={
-                        !selectedContratoId
-                          ? "Selecione o contrato primeiro"
-                          : empenhos.length === 0
-                          ? "Nenhum empenho ativo neste contrato"
-                          : "Selecione o empenho"
-                      }
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {empenhos.map((empenho) => (
-                      <SelectItem key={empenho.id} value={empenho.id}>
-                        {rotuloEmpenho(empenho)} · saldo{" "}
-                        {formatarReais(empenho.saldoValor)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  placeholder={
+                    !selectedContratoId
+                      ? "Selecione o contrato primeiro"
+                      : empenhos.length === 0
+                      ? "Nenhum empenho ativo neste contrato"
+                      : "Selecione o empenho"
+                  }
+                  searchPlaceholder="Buscar empenho..."
+                  options={empenhos.map((empenho) => ({
+                    value: empenho.id,
+                    label: rotuloEmpenho(empenho),
+                    description: `Saldo ${formatarReais(empenho.saldoValor)}`,
+                  }))}
+                />
                 {selectedContratoId && empenhos.length === 0 && (
                   <p className="mt-1 text-xs text-destructive">
                     Este contrato não tem empenho ativo. Peça ao Financeiro para

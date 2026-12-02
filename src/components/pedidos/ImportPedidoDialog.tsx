@@ -15,13 +15,6 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DatePicker } from "@/components/ui/date-picker";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Table,
   TableBody,
   TableCell,
@@ -45,6 +38,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Empenho, formatarReais, rotuloEmpenho } from "@/lib/financeiro";
+import { Combobox } from "@/components/ui/combobox";
 
 export interface DadosFormularioAlimentado {
   contrato: any;
@@ -787,20 +781,19 @@ export function ImportPedidoDialog({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg bg-card">
                 <div className="space-y-2">
                   <Label>Empenho *</Label>
-                  <Select value={empenhoId} onValueChange={handleEmpenhoChange}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Selecione o empenho" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {empenhosDisponiveis.map((e) => (
-                        <SelectItem key={e.id} value={e.id}>
-                          {rotuloEmpenho(e)} — {e.contrato.numero} (
-                          {e.contrato.fornecedor.nome}) · saldo{" "}
-                          {formatarReais(e.saldoValor)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Combobox
+                    value={empenhoId}
+                    onValueChange={handleEmpenhoChange}
+                    placeholder="Selecione o empenho"
+                    searchPlaceholder="Buscar por empenho, contrato ou fornecedor..."
+                    options={empenhosDisponiveis.map((e) => ({
+                      value: e.id,
+                      label: `${rotuloEmpenho(e)} — ${e.contrato.numero}`,
+                      description: `${e.contrato.fornecedor.nome} · saldo ${formatarReais(
+                        e.saldoValor
+                      )}`,
+                    }))}
+                  />
                   <p className="text-xs text-muted-foreground">
                     O empenho define o contrato e o público (escolas ou creches).
                     Só os itens empenhados podem ser pedidos.

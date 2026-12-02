@@ -12,13 +12,6 @@ import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Table,
   TableBody,
   TableCell,
@@ -55,6 +48,7 @@ import {
 
 import { BotaoExportar, OpcaoCsv } from "./BotaoExportar";
 import { dataBr, quantidadeComSinal, rotuloTipoMovimentacao } from "@/lib/csv";
+import { Combobox } from "@/components/ui/combobox";
 // Interfaces detalhadas para corresponder ao retorno da API
 interface ItemContratoDetalhado extends ItemContrato {
   contrato: Contrato & {
@@ -368,41 +362,33 @@ export function RelatorioEstoque() {
             </div>
             <div>
               <Label htmlFor="unidade">Unidade (Opcional)</Label>
-              <Select
+              <Combobox
                 value={unidadeSelecionada}
                 onValueChange={setUnidadeSelecionada}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Todas as unidades" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todas as unidades</SelectItem>
-                  {unidades.map((unidade) => (
-                    <SelectItem key={unidade.id} value={unidade.id}>
-                      {unidade.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Todas as unidades"
+                options={[
+                  { value: "all", label: "Todas as unidades" },
+                  ...unidades.map((unidade) => ({
+                    value: unidade.id,
+                    label: unidade.nome,
+                  })),
+                ]}
+              />
             </div>
             <div>
               <Label htmlFor="item">Item (Opcional)</Label>
-              <Select
+              <Combobox
                 value={itemSelecionado}
                 onValueChange={setItemSelecionado}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Todos os itens" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todos os itens</SelectItem>
-                  {itens.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Todos os itens"
+                options={[
+                  { value: "all", label: "Todos os itens" },
+                  ...itens.map((item) => ({
+                    value: item.id,
+                    label: item.nome,
+                  })),
+                ]}
+              />
             </div>
             <div className="flex flex-wrap items-end gap-2 md:col-span-full">
               <Button onClick={gerarRelatorio} disabled={isLoading}>

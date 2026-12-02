@@ -11,13 +11,6 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Table,
   TableBody,
   TableCell,
@@ -57,6 +50,7 @@ import {
 import { ImportPercapitaDialog } from "@/components/percapita/ImportPercapitaDialog"; // Importe o novo diálogo
 
 import { useToast } from "@/hooks/use-toast";
+import { Combobox } from "@/components/ui/combobox";
 
 // Interfaces detalhadas para corresponder ao retorno das APIs
 interface ItemContratoDetalhado extends ItemContrato {
@@ -280,24 +274,18 @@ export function PercapitaCreateDialog({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="col-span-1 md:col-span-2">
                 <Label htmlFor="itemContrato">Item do Contrato *</Label>
-                <Select
+                <Combobox
                   value={formData.itemContratoId}
                   onValueChange={(value) =>
                     setFormData({ ...formData, itemContratoId: value })
                   }
                   disabled={isSubmitting}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione um item" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {itensContrato.map((item) => (
-                      <SelectItem key={item.id} value={item.id}>
-                        {item.nome} - {item.contrato.numero}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  placeholder="Selecione um item"
+                  options={itensContrato.map((item) => ({
+                    value: item.id,
+                    label: `${item.nome} - ${item.contrato.numero}`,
+                  }))}
+                />
               </div>
             </div>
 

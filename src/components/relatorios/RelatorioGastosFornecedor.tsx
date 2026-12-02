@@ -11,13 +11,6 @@ import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Table,
   TableBody,
   TableCell,
@@ -39,6 +32,7 @@ import { useToast } from "@/hooks/use-toast";
 
 import { BotaoExportar, OpcaoCsv } from "./BotaoExportar";
 import { dataBr } from "@/lib/csv";
+import { Combobox } from "@/components/ui/combobox";
 // Interface para o objeto de gastos por fornecedor (reflete o que o backend retorna)
 interface GastoFornecedor {
   fornecedorId: string;
@@ -259,22 +253,18 @@ export function RelatorioGastosFornecedor() {
             </div>
             <div>
               <Label htmlFor="fornecedor">Fornecedor (Opcional)</Label>
-              <Select
+              <Combobox
                 value={fornecedorSelecionado}
                 onValueChange={setFornecedorSelecionado}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Todos os fornecedores" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todos os fornecedores</SelectItem>
-                  {fornecedores.map((fornecedor) => (
-                    <SelectItem key={fornecedor.id} value={fornecedor.id}>
-                      {fornecedor.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Todos os fornecedores"
+                options={[
+                  { value: "all", label: "Todos os fornecedores" },
+                  ...fornecedores.map((fornecedor) => ({
+                    value: fornecedor.id,
+                    label: fornecedor.nome,
+                  })),
+                ]}
+              />
             </div>
             <div className="flex flex-wrap items-end gap-2 md:col-span-full">
               <Button onClick={gerarRelatorio} disabled={isLoading}>

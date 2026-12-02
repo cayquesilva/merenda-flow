@@ -27,6 +27,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiService } from "@/services/api";
 import { USER_CATEGORIES, UserCategory } from "@/types/auth";
 import { cn } from "@/lib/utils";
+import { Combobox } from "@/components/ui/combobox";
 
 interface Linha {
   id: string;
@@ -304,13 +305,17 @@ export default function Auditoria() {
                 </div>
                 <div className="space-y-1.5">
                   <Label>Unidade</Label>
-                  <Select value={form.unidadeId} onValueChange={(v) => setForm({ ...form, unidadeId: v })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={TODOS}>Todas as unidades</SelectItem>
-                      {unidades.map((u) => <SelectItem key={u.id} value={u.id}>{u.nome}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  <Combobox
+                    value={form.unidadeId}
+                    onValueChange={(v) => setForm({ ...form, unidadeId: v })}
+                    options={[
+                      { value: TODOS, label: "Todas as unidades" },
+                      ...unidades.map((u) => ({
+                        value: u.id,
+                        label: u.nome,
+                      })),
+                    ]}
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="audBusca">Buscar</Label>

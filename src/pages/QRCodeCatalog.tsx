@@ -8,16 +8,10 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Loader2, Printer, QrCode, Building2, Package } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { UnidadeEducacional } from "@/types"; // Importar UnidadeEducacional
+import { Combobox } from "@/components/ui/combobox";
 
 // Interface para um item de estoque no catálogo de QR Codes
 interface EstoqueItemCatalogo {
@@ -140,22 +134,16 @@ export default function QRCodeCatalog() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
             <div>
               <Label htmlFor="unidade">Unidade Educacional *</Label>
-              <Select
+              <Combobox
                 value={unidadeSelecionada}
                 onValueChange={setUnidadeSelecionada}
                 disabled={isLoading || isGenerating}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione uma unidade" />
-                </SelectTrigger>
-                <SelectContent>
-                  {unidades.map((unidade) => (
-                    <SelectItem key={unidade.id} value={unidade.id}>
-                      {unidade.nome}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Selecione uma unidade"
+                options={unidades.map((unidade) => ({
+                  value: unidade.id,
+                  label: unidade.nome,
+                }))}
+              />
             </div>
             <Button
               onClick={fetchItensEstoque}
