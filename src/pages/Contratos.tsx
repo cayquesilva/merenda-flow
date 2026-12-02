@@ -466,20 +466,23 @@ export default function Contratos() {
                             >
                               <div className="space-y-1">
                                 <div>
-                                  Total: {item.saldoAtual} /{" "}
+                                  A empenhar: {item.saldoAtual} /{" "}
                                   {item.quantidadeOriginal}{" "}
                                   {item.unidadeMedida.sigla}
                                 </div>
-                                <div className="text-xs text-muted-foreground">
-                                  Creches: {item.saldoCreche} /{" "}
-                                  {item.quantidadeCreche}{" "}
-                                  {item.unidadeMedida.sigla}
-                                </div>
-                                <div className="text-xs text-muted-foreground">
-                                  Escolas: {item.saldoEscola} /{" "}
-                                  {item.quantidadeEscola}{" "}
-                                  {item.unidadeMedida.sigla}
-                                </div>
+                                {(["escola", "creche"] as const).map((tipo) =>
+                                  item.empenhos?.[tipo] ? (
+                                    <div
+                                      key={tipo}
+                                      className="text-xs text-muted-foreground"
+                                    >
+                                      Empenhado p/ {tipo === "escola" ? "escolas" : "creches"}:{" "}
+                                      {item.empenhos[tipo].quantidade} (saldo{" "}
+                                      {item.empenhos[tipo].saldo}){" "}
+                                      {item.unidadeMedida.sigla}
+                                    </div>
+                                  ) : null
+                                )}
                               </div>
                             </span>
                           </div>
@@ -490,7 +493,7 @@ export default function Contratos() {
                             }`}
                           />
                           <p className="text-xs text-muted-foreground">
-                            {percentual.toFixed(1)}% do saldo original
+                            {percentual.toFixed(1)}% da quantidade ainda a empenhar
                           </p>
                         </div>
                       </Card>

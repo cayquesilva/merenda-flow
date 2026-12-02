@@ -22,12 +22,18 @@ export interface ItemContrato {
   unidadeMedidaId: string;
   unidadeMedida: UnidadeMedida;
   valorUnitario: number;
+  // Quantidade total contratada e saldo ainda não empenhado.
   quantidadeOriginal: number;
   saldoAtual: number;
+  // LEGADO: divisão creche/escola no contrato, anterior aos empenhos.
   quantidadeCreche: number;
   quantidadeEscola: number;
   saldoCreche: number;
   saldoEscola: number;
+  // Totais dos empenhos ativos por tipo de unidade (vem em GET /api/contratos/:id).
+  empenhos?: Partial<
+    Record<"escola" | "creche", { quantidade: number; saldo: number }>
+  >;
   percapitas?: PercapitaItem[];
   gramagemPorPacote?: number;
 }
