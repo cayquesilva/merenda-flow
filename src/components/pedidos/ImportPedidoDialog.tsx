@@ -44,9 +44,13 @@ import {
   Edit3,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { Empenho, formatarReais, rotuloEmpenho } from "@/lib/financeiro";
 
 export interface DadosFormularioAlimentado {
   contrato: any;
+  // Empenho escolhido para custear o pedido e itens da planilha fora dele.
+  empenhoId?: string;
+  itensNaoEncontrados?: string[];
   itensContratoComPercapita: any[];
   unidades: any[];
   dataEntregaPrevista?: string;
@@ -328,10 +332,10 @@ export function ImportPedidoDialog({
   const [analise, setAnalise] = useState<AnalisePlanilhaNormalizada | null>(
     null
   );
-  const [contratosDisponiveis, setContratosDisponiveis] = useState<
-    { id: string; numero: string; fornecedor: { nome: string } }[]
-  >([]);
-  const [contratoId, setContratoId] = useState<string>("auto");
+  // Todo pedido é custeado por um empenho ativo: ele define o contrato, o tipo de
+  // unidade (escolas ou creches) e os itens que podem ser pedidos.
+  const [empenhosDisponiveis, setEmpenhosDisponiveis] = useState<Empenho[]>([]);
+  const [empenhoId, setEmpenhoId] = useState<string>("");
   const [dataEntrega, setDataEntrega] = useState<string>("");
   const [incluirLinhasOcultas, setIncluirLinhasOcultas] = useState(false);
   const [atualizarUnidades, setAtualizarUnidades] = useState(true);
@@ -348,10 +352,10 @@ export function ImportPedidoDialog({
 
   useEffect(() => {
     if (open) {
-      fetch(`${apiUrl}/api/contratos-ativos?tipo=nutricao`)
+      fetch(`${apiUrl}/api/empenhos?status=ativo`)
         .then((res) => (res.ok ? res.json() : []))
         .then((lista) => {
-          if (Array.isArray(lista)) setContratosDisponiveis(lista);
+          if (Array.isArray(lista)) setEmpenhosDisponiveis(lista);
         })
         .catch(() => {});
     }
@@ -360,7 +364,7 @@ export function ImportPedidoDialog({
   const resetState = () => {
     setFile(null);
     setAnalise(null);
-    setContratoId("auto");
+    setEmpenhoId("");
     setDataEntrega("");
     setIncluirLinhasOcultas(false);
     setAtualizarUnidades(true);
@@ -375,7 +379,7 @@ export function ImportPedidoDialog({
   const analisarArquivo = async (
     selectedFile: File,
     incluirOcultas: boolean,
-    selectedContrato?: string
+    selectedEmpenho?: string
   ) => {
     setIsAnalyzing(true);
     setResultadoImportacao(null);
@@ -383,8 +387,8 @@ export function ImportPedidoDialog({
       const formData = new FormData();
       formData.append("file", selectedFile);
       formData.append("incluirLinhasOcultas", String(incluirOcultas));
-      if (selectedContrato && selectedContrato !== "auto") {
-        formData.append("contratoId", selectedContrato);
+      if (selectedEmpenho) {
+        formData.append("empenhoId", selectedEmpenho);
       }
 
       const response = await fetch(`${apiUrl}/api/pedidos/analisar-planilha`, {
@@ -400,16 +404,17 @@ export function ImportPedidoDialog({
       const parsedAnalise = normalizarRespostaAnalise(data);
       setAnalise(parsedAnalise);
 
-      if (!selectedContrato || selectedContrato === "auto") {
-        setContratoId(parsedAnalise.contratoSugerido?.id || "auto");
-      }
       if (!dataEntrega && parsedAnalise.dataEntregaSugerida) {
         setDataEntrega(parsedAnalise.dataEntregaSugerida);
       }
 
+      // Com empenho escolhido, já desmarca os itens que não fazem parte dele.
       const nomesValidos = parsedAnalise.itens
         .filter(
-          (i) => (incluirOcultas ? true : !i.oculto) && i.quantidadeTotal > 0
+          (i) =>
+            (incluirOcultas ? true : !i.oculto) &&
+            i.quantidadeTotal > 0 &&
+            (!selectedEmpenho || i.itemContratoMatch)
         )
         .map((i) => i.nomePlanilha);
       setItensSelecionados(nomesValidos);
@@ -432,7 +437,7 @@ export function ImportPedidoDialog({
     const selected = e.target.files?.[0];
     if (selected) {
       setFile(selected);
-      analisarArquivo(selected, incluirLinhasOcultas, contratoId);
+      analisarArquivo(selected, incluirLinhasOcultas, empenhoId);
     }
   };
 
@@ -440,17 +445,32 @@ export function ImportPedidoDialog({
     setIncluirLinhasOcultas(checked);
     if (analise) {
       const nomesValidos = analise.itens
-        .filter((i) => (checked ? true : !i.oculto) && i.quantidadeTotal > 0)
+        .filter(
+          (i) =>
+            (checked ? true : !i.oculto) &&
+            i.quantidadeTotal > 0 &&
+            (!empenhoId || i.itemContratoMatch)
+        )
         .map((i) => i.nomePlanilha);
       setItensSelecionados(nomesValidos);
     }
   };
 
-  const handleContratoChange = (novoContratoId: string) => {
-    setContratoId(novoContratoId);
+  const handleEmpenhoChange = (novoEmpenhoId: string) => {
+    setEmpenhoId(novoEmpenhoId);
     if (file) {
-      analisarArquivo(file, incluirLinhasOcultas, novoContratoId);
+      analisarArquivo(file, incluirLinhasOcultas, novoEmpenhoId);
     }
+  };
+
+  const exigirEmpenho = () => {
+    if (empenhoId) return true;
+    toast({
+      title: "Selecione o empenho",
+      description: "O pedido consome o saldo de um empenho ativo de escolas ou de creches.",
+      variant: "destructive",
+    });
+    return false;
   };
 
   const handleToggleItem = (nomePlanilha: string, checked: boolean) => {
@@ -462,7 +482,7 @@ export function ImportPedidoDialog({
   };
 
   const handleImportarDireto = async () => {
-    if (!file) return;
+    if (!file || !exigirEmpenho()) return;
     if (itensSelecionados.length === 0) {
       toast({
         title: "Nenhum item selecionado",
@@ -477,9 +497,7 @@ export function ImportPedidoDialog({
     try {
       const formData = new FormData();
       formData.append("file", file);
-      if (contratoId && contratoId !== "auto") {
-        formData.append("contratoId", contratoId);
-      }
+      formData.append("empenhoId", empenhoId);
       if (dataEntrega) {
         formData.append("dataEntregaPrevista", dataEntrega);
       }
@@ -517,7 +535,7 @@ export function ImportPedidoDialog({
   };
 
   const handleAlimentarFormulario = async () => {
-    if (!file || !onOpenInForm) return;
+    if (!file || !onOpenInForm || !exigirEmpenho()) return;
     if (itensSelecionados.length === 0) {
       toast({
         title: "Nenhum item selecionado",
@@ -532,9 +550,7 @@ export function ImportPedidoDialog({
     try {
       const formData = new FormData();
       formData.append("file", file);
-      if (contratoId && contratoId !== "auto") {
-        formData.append("contratoId", contratoId);
-      }
+      formData.append("empenhoId", empenhoId);
       if (dataEntrega) {
         formData.append("dataEntregaPrevista", dataEntrega);
       }
@@ -630,8 +646,8 @@ export function ImportPedidoDialog({
           <DialogDescription>
             Envie a planilha de distribuição de merenda (ex.:{" "}
             <strong>PEDIDO MAXXI CEREAIS ESCOLAS</strong>) para alimentar
-            automaticamente unidades, alunos matriculados, percápitas, itens de
-            contrato e gerar o pedido por escola.
+            automaticamente unidades, alunos matriculados e percápitas e gerar o
+            pedido por escola com o saldo de um empenho.
           </DialogDescription>
         </DialogHeader>
 
@@ -770,31 +786,24 @@ export function ImportPedidoDialog({
               {/* Configurações de Contrato, Data e Alimentação */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg bg-card">
                 <div className="space-y-2">
-                  <Label>Contrato de Destino *</Label>
-                  <Select
-                    value={contratoId}
-                    onValueChange={handleContratoChange}
-                  >
+                  <Label>Empenho *</Label>
+                  <Select value={empenhoId} onValueChange={handleEmpenhoChange}>
                     <SelectTrigger>
-                      <SelectValue placeholder="Selecione ou crie automaticamente" />
+                      <SelectValue placeholder="Selecione o empenho" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="auto">
-                        ⚡ Automático (Vincular/Criar para{" "}
-                        {analise.fornecedorDetectado ||
-                          "Fornecedor da Planilha"}
-                        )
-                      </SelectItem>
-                      {contratosDisponiveis.map((c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {c.numero} - {c.fornecedor?.nome || "Fornecedor"}
+                      {empenhosDisponiveis.map((e) => (
+                        <SelectItem key={e.id} value={e.id}>
+                          {rotuloEmpenho(e)} — {e.contrato.numero} (
+                          {e.contrato.fornecedor.nome}) · saldo{" "}
+                          {formatarReais(e.saldoValor)}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                   <p className="text-xs text-muted-foreground">
-                    Itens ausentes no contrato serão cadastrados e terão seu
-                    saldo alimentado automaticamente.
+                    O empenho define o contrato e o público (escolas ou creches).
+                    Só os itens empenhados podem ser pedidos.
                   </p>
                 </div>
 
@@ -967,11 +976,13 @@ export function ImportPedidoDialog({
                                   )}
                                   )
                                 </span>
+                              ) : empenhoId ? (
+                                <span className="text-destructive">
+                                  Fora do empenho (não pode ser pedido)
+                                </span>
                               ) : (
-                                <span className="text-blue-600 flex items-center gap-1">
-                                  <Sparkles className="h-3.5 w-3.5" />
-                                  Será cadastrado (R${" "}
-                                  {item.valorUnitarioEstimado.toFixed(2)})
+                                <span className="text-muted-foreground">
+                                  Selecione o empenho
                                 </span>
                               )}
                             </TableCell>

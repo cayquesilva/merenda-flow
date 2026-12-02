@@ -386,12 +386,8 @@ async function gravarMovimentacao(
     }
 
     const depois = await tx.estoque.findUniqueOrThrow({ where: { id: estoque.id } });
-    const campoSaldo = estoque.tipoEstoque === "creche" ? "saldoCreche" : "saldoEscola";
+    // Movimentação do estoque físico: não altera saldo de contrato nem de empenho.
     const ajuste = dados.tipo === "entrada" ? q : -q;
-    await tx.itemContrato.update({
-      where: { id: estoque.itemContratoId },
-      data: { [campoSaldo]: { increment: ajuste }, saldoAtual: { increment: ajuste } },
-    });
 
     const trecho = dados.transcricao ? `: "${dados.transcricao.slice(0, 140)}"` : "";
     await tx.movimentacaoEstoque.create({

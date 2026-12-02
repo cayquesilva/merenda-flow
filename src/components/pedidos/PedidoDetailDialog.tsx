@@ -360,6 +360,16 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                   <span class="info-label">Contrato:</span>
                   <span>${pedido.contrato.numero}</span>
                 </div>
+                ${
+                  pedido.empenho
+                    ? `<div class="info-row">
+                  <span class="info-label">Empenho:</span>
+                  <span>${pedido.empenho.numero} (${
+                    pedido.empenho.tipoUnidade === "creche" ? "Creches" : "Escolas"
+                  })</span>
+                </div>`
+                    : ""
+                }
                 <div class="info-row">
                   <span class="info-label">Fornecedor:</span>
                   <span>${pedido.contrato.fornecedor.nome}</span>
@@ -505,6 +515,18 @@ export function PedidoDetailDialog({ pedidoId }: PedidoDetailDialogProps) {
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Contrato:</span>
                       <span className="font-mono">{pedido.contrato.numero}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Empenho:</span>
+                      <span className="font-mono">
+                        {pedido.empenho
+                          ? `${pedido.empenho.numero} · ${
+                              pedido.empenho.tipoUnidade === "creche"
+                                ? "Creches"
+                                : "Escolas"
+                            }${pedido.empenho.status === "anulado" ? " (anulado)" : ""}`
+                          : "Sem empenho (pedido anterior)"}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Fornecedor:</span>

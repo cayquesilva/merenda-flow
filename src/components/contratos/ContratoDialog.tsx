@@ -169,12 +169,6 @@ export function ContratoDialog({
         unidadeMedidaId: "",
         valorUnitario: 0,
         quantidadeOriginal: 0,
-        saldoAtual: 0,
-        // Novos campos
-        quantidadeCreche: 0,
-        quantidadeEscola: 0,
-        saldoCreche: 0,
-        saldoEscola: 0,
       },
     ]);
   };
@@ -183,8 +177,7 @@ export function ContratoDialog({
     const total = itens.reduce(
       (acc, item) =>
         acc +
-        (item.valorUnitario || 0) *
-          ((item.quantidadeCreche || 0) + (item.quantidadeEscola || 0)),
+        (item.valorUnitario || 0) * (item.quantidadeOriginal || 0),
       0
     );
     setFormData((prev) => ({ ...prev, valorTotal: total }));
@@ -198,11 +191,6 @@ export function ContratoDialog({
         unidadeMedidaId: "",
         valorUnitario: 0,
         quantidadeOriginal: 0,
-        saldoAtual: 0,
-        quantidadeCreche: 0,
-        quantidadeEscola: 0,
-        saldoCreche: 0,
-        saldoEscola: 0,
         gramagemPorPacote: 0,
       },
     ]);
@@ -211,16 +199,20 @@ export function ContratoDialog({
     if (itens.length > 1) setItens(itens.filter((_, i) => i !== index));
   };
 
+  // Quanto de cada item já saiu do saldo a empenhar (empenhado ou consumido por
+  // pedidos anteriores aos empenhos). A quantidade total não pode ficar abaixo disso.
+  const comprometidoPorItem = new Map(
+    (contrato?.itens ?? []).map((item) => [
+      item.id,
+      Math.max(0, (item.quantidadeOriginal || 0) - (item.saldoAtual || 0)),
+    ])
+  );
+
   type CamposItem =
     | "nome"
     | "unidadeMedidaId"
     | "valorUnitario"
     | "quantidadeOriginal"
-    | "saldoAtual"
-    | "quantidadeCreche"
-    | "quantidadeEscola"
-    | "saldoCreche"
-    | "saldoEscola"
     | "gramagemPorPacote";
 
   // Função para atualizar item com tipagem forte usando sobrecarga
@@ -231,11 +223,7 @@ export function ContratoDialog({
   ): void;
   function atualizarItem(
     index: number,
-    campo:
-      | "valorUnitario"
-      | "quantidadeCreche"
-      | "quantidadeEscola"
-      | "gramagemPorPacote",
+    campo: "valorUnitario" | "quantidadeOriginal" | "gramagemPorPacote",
     valor: number
   ): void;
   function atualizarItem(
@@ -252,22 +240,8 @@ export function ContratoDialog({
         item[campo as "nome" | "unidadeMedidaId"] = valor;
       } else if (typeof valor === "number") {
         item[
-          campo as
-            | "valorUnitario"
-            | "quantidadeCreche"
-            | "quantidadeEscola"
-            | "gramagemPorPacote"
+          campo as "valorUnitario" | "quantidadeOriginal" | "gramagemPorPacote"
         ] = valor;
-      }
-
-      // Lógica de cálculo inversa para quantidadeOriginal e saldoAtual
-      if (campo === "quantidadeCreche" || campo === "quantidadeEscola") {
-        const quantidadeCreche = novosItens[index].quantidadeCreche || 0;
-        const quantidadeEscola = novosItens[index].quantidadeEscola || 0;
-        const novaQuantidadeOriginal = quantidadeCreche + quantidadeEscola;
-
-        novosItens[index].quantidadeOriginal = novaQuantidadeOriginal;
-        novosItens[index].saldoAtual = novaQuantidadeOriginal;
       }
 
       return novosItens;
@@ -304,13 +278,29 @@ export function ContratoDialog({
         (item) =>
           !item.nome ||
           !item.unidadeMedidaId ||
-          (item.quantidadeCreche || 0) + (item.quantidadeEscola || 0) <= 0
+          (item.quantidadeOriginal || 0) <= 0
       )
     ) {
       toast({
         title: "Itens Inválidos",
         description:
-          "Verifique se todos os itens possuem nome, unidade de medida e pelo menos uma quantidade (creche ou escola) maior que zero.",
+          "Verifique se todos os itens possuem nome, unidade de medida e quantidade maior que zero.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const itemAbaixoDoComprometido = itens.find(
+      (item) =>
+        item.id &&
+        (item.quantidadeOriginal || 0) < (comprometidoPorItem.get(item.id) ?? 0)
+    );
+    if (itemAbaixoDoComprometido) {
+      toast({
+        title: "Quantidade insuficiente",
+        description: `A quantidade de "${itemAbaixoDoComprometido.nome}" não pode ser menor que a já empenhada/consumida (${comprometidoPorItem.get(
+          itemAbaixoDoComprometido.id!
+        )}).`,
         variant: "destructive",
       });
       return;
@@ -318,22 +308,14 @@ export function ContratoDialog({
 
     setIsSubmitting(true);
 
-    // O payload agora usará os campos de quantidade separados
+    // O contrato guarda só a quantidade total; a divisão entre escolas e creches
+    // acontece nos empenhos. O saldo a empenhar é calculado no servidor.
     const itensPayload = itens.map((item) => ({
       id: item.id, // Envia o ID para saber se é atualização ou novo item
       nome: item.nome,
       unidadeMedidaId: item.unidadeMedidaId,
       valorUnitario: Number(item.valorUnitario),
-      // Campos calculados no frontend para o backend
-      quantidadeOriginal:
-        Number(item.quantidadeCreche || 0) + Number(item.quantidadeEscola || 0),
-      saldoAtual:
-        Number(item.quantidadeCreche || 0) + Number(item.quantidadeEscola || 0),
-      // Novos campos de quantidade
-      quantidadeCreche: Number(item.quantidadeCreche),
-      quantidadeEscola: Number(item.quantidadeEscola),
-      saldoCreche: Number(item.quantidadeCreche),
-      saldoEscola: Number(item.quantidadeEscola),
+      quantidadeOriginal: Number(item.quantidadeOriginal || 0),
       gramagemPorPacote: Number(item.gramagemPorPacote) || null,
     }));
 
@@ -536,7 +518,7 @@ export function ContratoDialog({
 
                     return (
                       <Card key={item.id || index} className="p-4">
-                        <div className="grid grid-cols-1 md:grid-cols-7 gap-4 items-end">
+                        <div className="grid grid-cols-1 md:grid-cols-6 gap-4 items-end">
                           <div className="md:col-span-2">
                             <Label>Nome do Item *</Label>
                             <Input
@@ -593,32 +575,16 @@ export function ContratoDialog({
                             </div>
                           )}
 
-                          {/* Campos de quantidade separados */}
                           <div>
-                            <Label>Qtd. Creches *</Label>
+                            <Label>Quantidade Total *</Label>
                             <Input
                               type="number"
-                              value={item.quantidadeCreche || ""}
+                              min={item.id ? comprometidoPorItem.get(item.id) : 0}
+                              value={item.quantidadeOriginal || ""}
                               onChange={(e) =>
                                 atualizarItem(
                                   index,
-                                  "quantidadeCreche",
-                                  parseFloat(e.target.value) || 0
-                                )
-                              }
-                              placeholder="0"
-                              disabled={isEdicao && !isAdmin}
-                            />
-                          </div>
-                          <div>
-                            <Label>Qtd. Escolas *</Label>
-                            <Input
-                              type="number"
-                              value={item.quantidadeEscola || ""}
-                              onChange={(e) =>
-                                atualizarItem(
-                                  index,
-                                  "quantidadeEscola",
+                                  "quantidadeOriginal",
                                   parseFloat(e.target.value) || 0
                                 )
                               }
@@ -666,30 +632,25 @@ export function ContratoDialog({
                                 currency: "BRL",
                               }).format(
                                 (item.valorUnitario || 0) *
-                                  ((item.quantidadeCreche || 0) +
-                                    (item.quantidadeEscola || 0))
+                                  (item.quantidadeOriginal || 0)
                               )}
                             </div>
-                            <div>
-                              Creches:{" "}
-                              {new Intl.NumberFormat("pt-BR", {
-                                style: "currency",
-                                currency: "BRL",
-                              }).format(
-                                (item.valorUnitario || 0) *
-                                  (item.quantidadeCreche || 0)
-                              )}
-                            </div>
-                            <div>
-                              Escolas:{" "}
-                              {new Intl.NumberFormat("pt-BR", {
-                                style: "currency",
-                                currency: "BRL",
-                              }).format(
-                                (item.valorUnitario || 0) *
-                                  (item.quantidadeEscola || 0)
-                              )}
-                            </div>
+                            {item.id && (
+                              <>
+                                <div>
+                                  Empenhado/consumido:{" "}
+                                  {comprometidoPorItem.get(item.id) ?? 0}
+                                </div>
+                                <div>
+                                  A empenhar:{" "}
+                                  {Math.max(
+                                    0,
+                                    (item.quantidadeOriginal || 0) -
+                                      (comprometidoPorItem.get(item.id) ?? 0)
+                                  )}
+                                </div>
+                              </>
+                            )}
                           </div>
                         </div>
                       </Card>

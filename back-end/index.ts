@@ -14,6 +14,14 @@ import multer from "multer";
 import xlsx from "xlsx";
 import { registrarAssistente } from "./assistente";
 import { registrarAuditoria, auditoriaDoRequest, intervaloDatas } from "./auditoria";
+import {
+  registrarFinanceiro,
+  ErroNegocio,
+  arredondarQtd,
+  tipoUnidadeEducacional,
+  consumirSaldoEmpenho,
+  devolverSaldoNaoEntregue,
+} from "./financeiro";
 import { registrarOfficeHealth } from "./health";
 
 dotenv.config();
@@ -1118,14 +1126,20 @@ app.post('/api/contratos/importar-dados', authenticateToken, upload.single('file
         });
 
         if (existingItem) {
+          // Mantém comprometido o que já foi empenhado/consumido; a planilha só
+          // redefine a quantidade total.
+          const comprometido = Math.max(0, existingItem.quantidadeOriginal - existingItem.saldoAtual);
+          if (qtd + 1e-9 < comprometido) {
+            throw new Error(
+              `Contrato ${r.ContratoNumero}: a quantidade de "${r.ItemNome}" (${qtd}) é menor que a já empenhada/consumida (${arredondarQtd(comprometido)}).`
+            );
+          }
           await tx.itemContrato.update({
             where: { id: existingItem.id },
             data: {
               valorUnitario: val,
               quantidadeOriginal: qtd,
-              saldoAtual: qtd, // Reset saldo para importação completa
-              quantidadeEscola: qtd,
-              saldoEscola: qtd,
+              saldoAtual: arredondarQtd(qtd - comprometido),
               unidadeMedidaId: unidadeMedida.id
             }
           });
@@ -1136,8 +1150,6 @@ app.post('/api/contratos/importar-dados', authenticateToken, upload.single('file
               valorUnitario: val,
               quantidadeOriginal: qtd,
               saldoAtual: qtd,
-              quantidadeEscola: qtd,
-              saldoEscola: qtd,
               contratoId: contrato.id,
               unidadeMedidaId: unidadeMedida.id
             }
@@ -1210,52 +1222,101 @@ app.get("/api/contratos/:id", async (req: Request, res: Response) => {
       where: { id },
       include: {
         fornecedor: true,
-        itens: { include: { unidadeMedida: true }, orderBy: { nome: "asc" } },
+        itens: {
+          include: {
+            unidadeMedida: true,
+            itensEmpenho: {
+              where: { empenho: { status: "ativo" } },
+              select: {
+                quantidade: true,
+                saldo: true,
+                empenho: { select: { tipoUnidade: true } },
+              },
+            },
+          },
+          orderBy: { nome: "asc" },
+        },
       },
     });
-    if (contrato) res.json(contrato);
-    else res.status(404).json({ error: "Contrato não encontrado." });
+    if (!contrato) {
+      return res.status(404).json({ error: "Contrato não encontrado." });
+    }
+
+    // Resume, por item, o que está reservado em empenhos ativos para escolas e creches.
+    const itens = contrato.itens.map(({ itensEmpenho, ...item }) => {
+      const empenhos: Record<string, { quantidade: number; saldo: number }> = {};
+      for (const ie of itensEmpenho) {
+        const tipo = ie.empenho.tipoUnidade;
+        const atual = empenhos[tipo] ?? { quantidade: 0, saldo: 0 };
+        empenhos[tipo] = {
+          quantidade: arredondarQtd(atual.quantidade + ie.quantidade),
+          saldo: arredondarQtd(atual.saldo + ie.saldo),
+        };
+      }
+      return { ...item, empenhos };
+    });
+    res.json({ ...contrato, itens });
   } catch (error) {
     console.error("Erro ao buscar contrato:", error);
     res.status(500).json({ error: "Não foi possível buscar o contrato." });
   }
 });
 
-// NOVO: Interface para o payload do item de contrato na requisição POST
+// Payload de item de contrato. O contrato guarda só a quantidade total: a divisão
+// entre escolas e creches é feita pelos empenhos.
 interface ItemContratoPayload {
+  id?: string;
   nome: string;
   unidadeMedidaId: string;
   valorUnitario: number;
-  quantidadeOriginal: number;
-  quantidadeCreche: number;
-  quantidadeEscola: number;
-  saldoAtual: number;
-  saldoCreche: number;
-  saldoEscola: number;
+  quantidadeOriginal?: number;
+  gramagemPorPacote?: number | null;
+  // LEGADO: clientes antigos ainda podem mandar a quantidade separada.
+  quantidadeCreche?: number;
+  quantidadeEscola?: number;
+}
+
+// Só os campos editáveis do item; saldos nunca vêm do cliente.
+function camposItemContrato(item: ItemContratoPayload) {
+  const quantidade =
+    item.quantidadeOriginal !== undefined
+      ? Number(item.quantidadeOriginal)
+      : Number(item.quantidadeCreche || 0) + Number(item.quantidadeEscola || 0);
+  if (!(quantidade > 0)) {
+    throw new ErroNegocio(`Informe uma quantidade maior que zero para "${item.nome}".`);
+  }
+  return {
+    nome: item.nome,
+    unidadeMedidaId: item.unidadeMedidaId,
+    valorUnitario: Number(item.valorUnitario) || 0,
+    gramagemPorPacote:
+      item.gramagemPorPacote === undefined ? undefined : item.gramagemPorPacote,
+    quantidadeOriginal: arredondarQtd(quantidade),
+  };
 }
 
 // COMENTÁRIO: Cria um novo contrato e os seus itens.
 app.post("/api/contratos", async (req: Request, res: Response) => {
-  const { itens, ...dadosContrato } = req.body;
+  const { itens, justificativa: _justificativa, ...dadosContrato } = req.body;
 
   try {
     const novoContrato = await prisma.contrato.create({
       data: {
         ...dadosContrato,
         itens: {
-          create: (itens as ItemContratoPayload[]).map((item) => ({
-            ...item,
-            // Cálculo do saldo total do contrato a partir das quantidades de creche e escola
-            quantidadeOriginal: item.quantidadeCreche + item.quantidadeEscola,
-            saldoAtual: item.quantidadeCreche + item.quantidadeEscola,
-            saldoCreche: item.quantidadeCreche,
-            saldoEscola: item.quantidadeEscola,
-          })),
+          create: ((itens || []) as ItemContratoPayload[]).map((item) => {
+            const campos = camposItemContrato(item);
+            // Tudo começa a empenhar.
+            return { ...campos, saldoAtual: campos.quantidadeOriginal };
+          }),
         },
       },
     });
     res.status(201).json(novoContrato);
   } catch (error) {
+    if (error instanceof ErroNegocio) {
+      return res.status(error.status).json({ error: error.message });
+    }
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
       if (error.code === "P2002") {
         return res
@@ -1282,34 +1343,65 @@ app.put("/api/contratos/:id", async (req: Request, res: Response) => {
 
       // 2. Se houver itens, os atualiza ou cria
       if (itens && Array.isArray(itens)) {
-        for (const item of itens) {
-          const { id: itemId, ...itemData } = item;
-          if (itemId) {
-            // Update existing item
+        for (const item of itens as ItemContratoPayload[]) {
+          const campos = camposItemContrato(item);
+          if (item.id) {
+            const atual = await tx.itemContrato.findFirst({
+              where: { id: item.id, contratoId: id },
+            });
+            if (!atual) throw new ErroNegocio(`Item "${item.nome}" não pertence a este contrato.`);
+
+            // O que já saiu do saldo a empenhar (empenhado ou consumido por pedidos
+            // antigos) continua comprometido; a nova quantidade só muda o restante.
+            const comprometido = Math.max(0, atual.quantidadeOriginal - atual.saldoAtual);
+            if (campos.quantidadeOriginal + 1e-9 < comprometido) {
+              throw new ErroNegocio(
+                `A quantidade de "${item.nome}" não pode ser menor que a já empenhada/consumida (${arredondarQtd(comprometido)}).`
+              );
+            }
             await tx.itemContrato.update({
-              where: { id: itemId },
-              data: itemData,
+              where: { id: item.id },
+              data: {
+                ...campos,
+                saldoAtual: arredondarQtd(campos.quantidadeOriginal - comprometido),
+              },
             });
           } else {
-            // Create new item
             await tx.itemContrato.create({
-              data: {
-                ...itemData,
-                contratoId: id,
-              },
+              data: { ...campos, saldoAtual: campos.quantidadeOriginal, contratoId: id },
             });
           }
         }
-        
-        // Remove os itens que não vieram no payload
-        const itemIdsEnviados = itens.filter(i => i.id).map(i => i.id);
+
+        // Remove os itens que não vieram no payload, desde que nunca tenham sido usados.
+        const itemIdsEnviados = (itens as ItemContratoPayload[])
+          .filter((i) => i.id)
+          .map((i) => i.id as string);
         if (itemIdsEnviados.length > 0) {
-           await tx.itemContrato.deleteMany({
-             where: {
-               contratoId: id,
-               id: { notIn: itemIdsEnviados }
-             }
-           });
+          const removidos = await tx.itemContrato.findMany({
+            where: { contratoId: id, id: { notIn: itemIdsEnviados } },
+            include: {
+              _count: {
+                select: { itensEmpenho: true, itensPedido: true, estoques: true },
+              },
+            },
+          });
+          const emUso = removidos.find(
+            (i) => i._count.itensEmpenho + i._count.itensPedido + i._count.estoques > 0
+          );
+          if (emUso) {
+            throw new ErroNegocio(
+              `O item "${emUso.nome}" já foi empenhado, pedido ou tem estoque e não pode ser removido.`
+            );
+          }
+          if (removidos.length > 0) {
+            await tx.percapitaItem.deleteMany({
+              where: { itemContratoId: { in: removidos.map((i) => i.id) } },
+            });
+            await tx.itemContrato.deleteMany({
+              where: { id: { in: removidos.map((i) => i.id) } },
+            });
+          }
         }
       }
 
@@ -1329,6 +1421,9 @@ app.put("/api/contratos/:id", async (req: Request, res: Response) => {
 
     res.json(contratoAtualizado);
   } catch (error) {
+    if (error instanceof ErroNegocio) {
+      return res.status(error.status).json({ error: error.message });
+    }
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
       if (error.code === "P2002") {
         return res
@@ -1345,6 +1440,15 @@ app.put("/api/contratos/:id", async (req: Request, res: Response) => {
 app.delete("/api/contratos/:id", async (req: Request, res: Response) => {
   const { id } = req.params;
   try {
+    const [empenhos, pedidos] = await Promise.all([
+      prisma.empenho.count({ where: { contratoId: id } }),
+      prisma.pedido.count({ where: { contratoId: id } }),
+    ]);
+    if (empenhos > 0 || pedidos > 0) {
+      return res.status(409).json({
+        error: "Este contrato já possui empenhos ou pedidos e não pode ser excluído.",
+      });
+    }
     await prisma.$transaction([
       prisma.itemContrato.deleteMany({ where: { contratoId: id } }),
       prisma.contrato.delete({ where: { id } }),
@@ -2898,7 +3002,8 @@ function parsePlanilhaPedidoBuffer(buffer: Buffer): ResultadoParsePlanilhaPedido
 }
 
 interface OpcoesAlimentacaoPedido {
-  contratoId?: string;
+  // Empenho que custeia o pedido: define o contrato, o tipo de unidade e os itens aceitos.
+  empenhoId?: string;
   dataPedido?: string;
   dataEntregaPrevista?: string;
   incluirLinhasOcultas?: boolean;
@@ -2913,7 +3018,7 @@ async function alimentarDadosPlanilhaPedido(
   opcoes: OpcoesAlimentacaoPedido
 ) {
   const {
-    contratoId,
+    empenhoId,
     dataPedido,
     dataEntregaPrevista,
     incluirLinhasOcultas = false,
@@ -2982,80 +3087,27 @@ async function alimentarDadosPlanilhaPedido(
         }
       }
 
-      // 3. Resolver Contrato e Fornecedor
-      let contrato = null;
-      if (contratoId && contratoId !== "auto") {
-        contrato = await tx.contrato.findUnique({
-          where: { id: contratoId },
-          include: { fornecedor: true, itens: { include: { unidadeMedida: true } } },
-        });
+      // 3. Resolver o empenho e, por ele, o contrato. O tipo de unidade do empenho
+      // define o público da planilha (a detecção pelo título é só uma estimativa).
+      if (!empenhoId) {
+        throw new ErroNegocio("Selecione o empenho que vai custear o pedido.");
       }
-
-      if (!contrato) {
-        const todosContratos = await tx.contrato.findMany({
-          where: { tipo: "nutricao" },
-          include: { fornecedor: true, itens: { include: { unidadeMedida: true } } },
-          orderBy: { createdAt: "desc" },
-        });
-        const chaveFornecedor = normalizarTextoPedido(parsed.fornecedorDetectado);
-        contrato =
-          todosContratos.find(
-            (c) =>
-              normalizarTextoPedido(c.fornecedor.nome).includes(chaveFornecedor) ||
-              normalizarTextoPedido(c.numero).includes(chaveFornecedor)
-          ) || null;
-      }
-
-      if (!contrato) {
-        // Criar ou buscar fornecedor correspondente ao detectado na planilha
-        const nomeFornecedor = parsed.fornecedorDetectado
-          ? `${parsed.fornecedorDetectado} CEREAIS`
-          : "FORNECEDOR IMPORTADO";
-        const todosFornecedores = await tx.fornecedor.findMany();
-        let fornecedor =
-          todosFornecedores.find((f) =>
-            normalizarTextoPedido(f.nome).includes(normalizarTextoPedido(parsed.fornecedorDetectado))
-          ) || null;
-
-        if (!fornecedor) {
-          const sufixoUnico = String(Date.now()).slice(-8);
-          const cnpjGerado = `99.${sufixoUnico.slice(0, 3)}.${sufixoUnico.slice(3, 6)}/0001-${sufixoUnico.slice(6, 8)}`;
-          fornecedor = await tx.fornecedor.create({
-            data: {
-              nome: nomeFornecedor,
-              cnpj: cnpjGerado,
-              email: `contato.${normalizarTextoPedido(parsed.fornecedorDetectado).toLowerCase().replace(/[^a-z0-9]/g, "") || "fornecedor"}.${sufixoUnico}@merenda.local`,
-              telefone: "(83) 99999-9999",
-              endereco: "Importado via Planilha de Pedido",
-              ativo: true,
-            },
-          });
-        }
-
-        const anoAtual = new Date().getFullYear();
-        const numeroContrato = `CT-${normalizarTextoPedido(parsed.fornecedorDetectado).replace(/[^A-Z0-9]/g, "").slice(0, 10) || "IMP"}-${anoAtual}`;
-        const existentePorNum = await tx.contrato.findUnique({
-          where: { numero: numeroContrato },
-          include: { fornecedor: true, itens: { include: { unidadeMedida: true } } },
-        });
-
-        if (existentePorNum) {
-          contrato = existentePorNum;
-        } else {
-          contrato = await tx.contrato.create({
-            data: {
-              numero: numeroContrato,
-              tipo: "nutricao",
-              dataInicio: new Date(anoAtual, 0, 1),
-              dataFim: new Date(anoAtual, 11, 31, 23, 59, 59),
-              valorTotal: 0,
-              status: "ativo",
-              fornecedorId: fornecedor.id,
-            },
+      const empenho = await tx.empenho.findUnique({
+        where: { id: empenhoId },
+        include: {
+          itens: { select: { itemContratoId: true } },
+          contrato: {
             include: { fornecedor: true, itens: { include: { unidadeMedida: true } } },
-          });
-        }
+          },
+        },
+      });
+      if (!empenho) throw new ErroNegocio("Empenho não encontrado.");
+      if (empenho.status !== "ativo") {
+        throw new ErroNegocio(`O empenho ${empenho.numero} está anulado.`);
       }
+      parsed.tipoPublico = empenho.tipoUnidade as "escola" | "creche";
+      const contrato = empenho.contrato;
+      const idsItensEmpenhados = new Set(empenho.itens.map((i) => i.itemContratoId));
 
       // 4. Alimentar / Casar Unidades Educacionais
       const unidadesNoBanco = await tx.unidadeEducacional.findMany();
@@ -3142,9 +3194,10 @@ async function alimentarDadosPlanilhaPedido(
         }
       }
 
-      // 5. Alimentar / Casar Itens do Contrato e Percápitas
-      const itensContratoAtuais = [...contrato.itens];
-      let itensContratoCriados = 0;
+      // 5. Casar os itens da planilha com os itens do empenho e alimentar Percápitas.
+      // Itens fora do empenho não são criados nem pedidos: ficam em itensNaoEncontrados.
+      const itensContratoAtuais = contrato.itens.filter((i) => idsItensEmpenhados.has(i.id));
+      const itensNaoEncontrados: string[] = [];
       let itensContratoAssociados = 0;
       let percapitasAtualizadas = 0;
 
@@ -3154,123 +3207,20 @@ async function alimentarDadosPlanilhaPedido(
       }[] = [];
 
       for (const itemPlan of itensParaProcessar) {
-        const umKey = itemPlan.siglaUnidade.toUpperCase();
-        const unidadeMedida =
-          mapaUnidadesMedida.get(umKey) ||
-          mapaUnidadesMedida.get("PCT") ||
-          Array.from(mapaUnidadesMedida.values())[0];
-
         let itemContrato = casarItemContrato(itemPlan.nomePlanilha, itensContratoAtuais);
+        if (!itemContrato) {
+          itensNaoEncontrados.push(itemPlan.nomePlanilha);
+          continue;
+        }
+        itensContratoAssociados++;
 
-        const chavePreco = normalizarTextoPedido(itemPlan.nomePlanilha)
-          .replace(/[^A-Z0-9\s]/g, " ")
-          .replace(/\s+/g, " ")
-          .trim();
-        const precoPadrao =
-          itemPlan.valorUnitarioPlanilha ??
-          PRECOS_REFERENCIA_MERENDA[chavePreco] ??
-          5.0;
-
-        if (itemContrato) {
-          itensContratoAssociados++;
-          const precisaSaldoCreche = parsed.tipoPublico === "creche";
-          const novoGramagem = itemContrato.gramagemPorPacote ?? itemPlan.gramagemPorPacote;
-          const novoValorUnitario =
-            itemContrato.valorUnitario > 0 ? itemContrato.valorUnitario : precoPadrao;
-
-          if (modo === "formulario") {
-            // No modo formulário, garante que o item tenha saldo suficiente para validação no NovoPedidoDialog
-            const saldoAlvo = Math.max(
-              precisaSaldoCreche ? itemContrato.saldoCreche : itemContrato.saldoEscola,
-              itemPlan.quantidadeTotal
-            );
-            const qtdOriginalAlvo = Math.max(
-              itemContrato.quantidadeOriginal,
-              itemPlan.quantidadeTotal
-            );
-            itemContrato = await tx.itemContrato.update({
-              where: { id: itemContrato.id },
-              data: {
-                gramagemPorPacote: novoGramagem,
-                valorUnitario: novoValorUnitario,
-                quantidadeOriginal: qtdOriginalAlvo,
-                saldoAtual: Math.max(itemContrato.saldoAtual, saldoAlvo),
-                ...(precisaSaldoCreche
-                  ? {
-                      quantidadeCreche: Math.max(itemContrato.quantidadeCreche, saldoAlvo),
-                      saldoCreche: saldoAlvo,
-                    }
-                  : {
-                      quantidadeEscola: Math.max(itemContrato.quantidadeEscola, saldoAlvo),
-                      saldoEscola: saldoAlvo,
-                    }),
-              },
-              include: { unidadeMedida: true },
-            });
-          } else {
-            // No modo importar, ajusta o saldo subtraindo a quantidade pedida (ou expande quantidadeOriginal se era 0)
-            const qtdOriginalBase = Math.max(
-              itemContrato.quantidadeOriginal,
-              itemPlan.quantidadeTotal
-            );
-            const saldoEscolaBase =
-              itemContrato.quantidadeEscola > 0 || itemContrato.saldoEscola > 0
-                ? itemContrato.saldoEscola
-                : qtdOriginalBase;
-            const saldoCrecheBase =
-              itemContrato.quantidadeCreche > 0 || itemContrato.saldoCreche > 0
-                ? itemContrato.saldoCreche
-                : qtdOriginalBase;
-            const saldoAtualBase =
-              itemContrato.saldoAtual > 0 ? itemContrato.saldoAtual : qtdOriginalBase;
-
-            itemContrato = await tx.itemContrato.update({
-              where: { id: itemContrato.id },
-              data: {
-                gramagemPorPacote: novoGramagem,
-                valorUnitario: novoValorUnitario,
-                quantidadeOriginal: qtdOriginalBase,
-                saldoAtual: Math.max(0, saldoAtualBase - itemPlan.quantidadeTotal),
-                ...(precisaSaldoCreche
-                  ? {
-                      quantidadeCreche: Math.max(itemContrato.quantidadeCreche, qtdOriginalBase),
-                      saldoCreche: Math.max(0, saldoCrecheBase - itemPlan.quantidadeTotal),
-                    }
-                  : {
-                      quantidadeEscola: Math.max(itemContrato.quantidadeEscola, qtdOriginalBase),
-                      saldoEscola: Math.max(0, saldoEscolaBase - itemPlan.quantidadeTotal),
-                    }),
-              },
-              include: { unidadeMedida: true },
-            });
-          }
-        } else {
-          // Criar novo ItemContrato vinculado ao contrato
-          const qtdContratadaEstimada = itemPlan.quantidadeTotal * 10;
-          const saldoPosPedido =
-            modo === "importar"
-              ? Math.max(0, qtdContratadaEstimada - itemPlan.quantidadeTotal)
-              : qtdContratadaEstimada;
-          const isCreche = parsed.tipoPublico === "creche";
-
-          itemContrato = await tx.itemContrato.create({
-            data: {
-              nome: itemPlan.nomePlanilha,
-              valorUnitario: precoPadrao,
-              gramagemPorPacote: itemPlan.gramagemPorPacote,
-              quantidadeOriginal: qtdContratadaEstimada,
-              saldoAtual: saldoPosPedido,
-              quantidadeCreche: isCreche ? qtdContratadaEstimada : 0,
-              saldoCreche: isCreche ? saldoPosPedido : 0,
-              quantidadeEscola: isCreche ? 0 : qtdContratadaEstimada,
-              saldoEscola: isCreche ? 0 : saldoPosPedido,
-              contratoId: contrato.id,
-              unidadeMedidaId: unidadeMedida.id,
-            },
+        // Só completa a gramagem do pacote quando o contrato não a tem.
+        if (itemContrato.gramagemPorPacote == null && itemPlan.gramagemPorPacote) {
+          itemContrato = await tx.itemContrato.update({
+            where: { id: itemContrato.id },
+            data: { gramagemPorPacote: itemPlan.gramagemPorPacote },
             include: { unidadeMedida: true },
           });
-          itensContratoAtuais.push(itemContrato);
-          itensContratoCriados++;
         }
 
         // Alimentar Percápitas do item se a planilha informou percápita/frequência
@@ -3311,24 +3261,6 @@ async function alimentarDadosPlanilhaPedido(
         itensResolvidos.push({ itemPlanilha: itemPlan, itemContrato });
       }
 
-      // Atualiza o valorTotal do contrato caso tenha sido criado com valorTotal = 0
-      if (contrato.valorTotal === 0) {
-        const todosItensDoContrato = await tx.itemContrato.findMany({
-          where: { contratoId: contrato.id },
-        });
-        const somaValorContrato = todosItensDoContrato.reduce(
-          (acc, i) => acc + i.quantidadeOriginal * i.valorUnitario,
-          0
-        );
-        if (somaValorContrato > 0) {
-          contrato = await tx.contrato.update({
-            where: { id: contrato.id },
-            data: { valorTotal: somaValorContrato },
-            include: { fornecedor: true, itens: { include: { unidadeMedida: true } } },
-          });
-        }
-      }
-
       // 6. Se for modo "formulario", retorna toda a estrutura pronta para alimentar o NovoPedidoDialog
       if (modo === "formulario") {
         const contratoCompleto = await tx.contrato.findUnique({
@@ -3340,7 +3272,7 @@ async function alimentarDadosPlanilhaPedido(
         });
 
         const itensComPercapita = await tx.itemContrato.findMany({
-          where: { contratoId: contrato.id },
+          where: { contratoId: contrato.id, id: { in: [...idsItensEmpenhados] } },
           include: {
             unidadeMedida: true,
             contrato: { select: { id: true, numero: true, fornecedor: { select: { nome: true } } } },
@@ -3356,6 +3288,8 @@ async function alimentarDadosPlanilhaPedido(
 
         return {
           modo: "formulario" as const,
+          empenhoId: empenho.id,
+          itensNaoEncontrados,
           contrato: contratoCompleto,
           itensContratoComPercapita: itensComPercapita,
           unidades: todasUnidadesAtivas,
@@ -3383,11 +3317,18 @@ async function alimentarDadosPlanilhaPedido(
             fornecedorNome: contrato.fornecedor.nome,
             unidadesCriadas,
             unidadesAtualizadas,
-            itensContratoCriados,
+            itensContratoCriados: 0,
             itensContratoAssociados,
             percapitasAtualizadas,
           },
         };
+      }
+
+      // Importação direta: itens fora do empenho são recusados (sem pedido parcial).
+      if (itensNaoEncontrados.length > 0) {
+        throw new ErroNegocio(
+          `Itens da planilha que não estão no empenho ${empenho.numero}: ${itensNaoEncontrados.join(", ")}. Desmarque-os ou use outro empenho.`
+        );
       }
 
       // 7. Modo "importar": criar o Pedido e todos os registros de ItemPedido
@@ -3398,7 +3339,6 @@ async function alimentarDadosPlanilhaPedido(
         quantidade: number;
       }[] = [];
 
-      let valorTotalPedido = 0;
       let somaUnidadesPedidas = 0;
 
       for (const { itemPlanilha, itemContrato } of itensResolvidos) {
@@ -3417,7 +3357,6 @@ async function alimentarDadosPlanilhaPedido(
             unidadeEducacionalId,
             quantidade,
           });
-          valorTotalPedido += quantidade * itemContrato.valorUnitario;
           somaUnidadesPedidas += quantidade;
         }
       }
@@ -3428,10 +3367,17 @@ async function alimentarDadosPlanilhaPedido(
         ? new Date(dataEntregaPrevista)
         : new Date(parsed.dataEntregaSugerida);
 
+      const { valorConsumido: valorTotalPedido } = await consumirSaldoEmpenho(
+        tx,
+        empenho.id,
+        itensPedidoCreateMany
+      );
+
       const novoPedido = await tx.pedido.create({
         data: {
           numero: numeroPedido,
           contratoId: contrato.id,
+          empenhoId: empenho.id,
           dataPedido: dtPedido,
           dataEntregaPrevista: dtEntrega,
           valorTotal: valorTotalPedido,
@@ -3472,7 +3418,7 @@ async function alimentarDadosPlanilhaPedido(
           valorTotal: valorTotalPedido,
           unidadesCriadas,
           unidadesAtualizadas,
-          itensContratoCriados,
+          itensContratoCriados: 0,
           itensContratoAssociados,
           percapitasAtualizadas,
         },
@@ -3594,7 +3540,17 @@ app.post(
 
     try {
       const parsed = parsePlanilhaPedidoBuffer(req.file.buffer);
-      const contratoIdReq = req.body?.contratoId as string | undefined;
+      const empenhoIdReq = req.body?.empenhoId as string | undefined;
+      const empenhoReq = empenhoIdReq
+        ? await prisma.empenho.findUnique({
+            where: { id: empenhoIdReq },
+            include: { itens: true },
+          })
+        : null;
+      const contratoIdReq = empenhoReq?.contratoId ?? (req.body?.contratoId as string | undefined);
+      const saldoEmpenhoPorItem = new Map(
+        (empenhoReq?.itens ?? []).map((i) => [i.itemContratoId, i.saldo])
+      );
 
       const [contratos, unidadesNoBanco] = await Promise.all([
         prisma.contrato.findMany({
@@ -3630,8 +3586,14 @@ app.post(
         };
       });
 
+      // Com empenho, só os itens empenhados são aceitos.
+      const itensCandidatos = contratoMatch
+        ? empenhoReq
+          ? contratoMatch.itens.filter((i) => saldoEmpenhoPorItem.has(i.id))
+          : contratoMatch.itens
+        : [];
       const itensDetalhados = parsed.itens.map((it) => {
-        const match = contratoMatch ? casarItemContrato(it.nomePlanilha, contratoMatch.itens) : null;
+        const match = contratoMatch ? casarItemContrato(it.nomePlanilha, itensCandidatos) : null;
         const chavePreco = normalizarTextoPedido(it.nomePlanilha)
           .replace(/[^A-Z0-9\s]/g, " ")
           .replace(/\s+/g, " ")
@@ -3651,7 +3613,8 @@ app.post(
                 id: match.id,
                 nome: match.nome,
                 valorUnitario: match.valorUnitario,
-                saldoAtual: match.saldoAtual,
+                // Com empenho, o saldo relevante é o do empenho.
+                saldoAtual: empenhoReq ? saldoEmpenhoPorItem.get(match.id) ?? 0 : match.saldoAtual,
                 unidadeSigla: match.unidadeMedida?.sigla || it.siglaUnidade,
               }
             : null,
@@ -3662,8 +3625,11 @@ app.post(
         formato: parsed.formato,
         titulo: parsed.titulo,
         fornecedorDetectado: parsed.fornecedorDetectado,
-        tipoPublico: parsed.tipoPublico,
+        tipoPublico: empenhoReq ? empenhoReq.tipoUnidade : parsed.tipoPublico,
         dataEntregaSugerida: parsed.dataEntregaSugerida,
+        empenho: empenhoReq
+          ? { id: empenhoReq.id, numero: empenhoReq.numero, tipoUnidade: empenhoReq.tipoUnidade }
+          : null,
         contratoSugerido: contratoMatch
           ? {
               id: contratoMatch.id,
@@ -3710,7 +3676,7 @@ app.post(
         : undefined;
 
       const resultado = await alimentarDadosPlanilhaPedido(parsed, {
-        contratoId: req.body?.contratoId,
+        empenhoId: req.body?.empenhoId,
         dataEntregaPrevista: req.body?.dataEntregaPrevista,
         incluirLinhasOcultas,
         itensSelecionados,
@@ -3722,7 +3688,7 @@ app.post(
       res.status(200).json(resultado);
     } catch (error) {
       console.error("Erro ao alimentar formulário de pedido via planilha:", error);
-      res.status(500).json({
+      res.status(error instanceof ErroNegocio ? error.status : 500).json({
         error:
           error instanceof Error
             ? error.message
@@ -3756,7 +3722,7 @@ app.post(
         : undefined;
 
       const resultado = await alimentarDadosPlanilhaPedido(parsed, {
-        contratoId: req.body?.contratoId,
+        empenhoId: req.body?.empenhoId,
         dataPedido: req.body?.dataPedido,
         dataEntregaPrevista: req.body?.dataEntregaPrevista,
         incluirLinhasOcultas,
@@ -3772,7 +3738,7 @@ app.post(
       });
     } catch (error) {
       console.error("Erro ao importar planilha de pedido:", error);
-      res.status(500).json({
+      res.status(error instanceof ErroNegocio ? error.status : 500).json({
         error:
           error instanceof Error
             ? error.message
@@ -3810,6 +3776,7 @@ app.get("/api/pedidos", async (req: Request, res: Response) => {
       },
       include: {
         contrato: { select: { fornecedor: { select: { nome: true } } } },
+        empenho: { select: { id: true, numero: true, tipoUnidade: true, status: true } },
         _count: { select: { itens: true } },
       },
       orderBy: { dataPedido: "desc" },
@@ -3830,6 +3797,7 @@ app.get("/api/pedidos/:id", async (req: Request, res: Response) => {
       where: { id },
       include: {
         contrato: { include: { fornecedor: true } },
+        empenho: { select: { id: true, numero: true, tipoUnidade: true, status: true } },
         itens: {
           include: {
             itemContrato: { include: { unidadeMedida: true } },
@@ -3850,10 +3818,12 @@ app.get("/api/pedidos/:id", async (req: Request, res: Response) => {
   }
 });
 
-// COMENTÁRIO: Cria um novo pedido e atualiza os saldos dos itens do contrato.
+// COMENTÁRIO: Cria um novo pedido consumindo o saldo de um empenho.
 // UTILIZAÇÃO: Chamada pelo `NovoPedidoDialog.tsx` ao submeter o formulário.
+// Todo pedido pertence a um empenho ativo: as quantidades e o valor saem do
+// saldo do empenho, e todas as unidades devem ser do tipo do empenho.
 app.post("/api/pedidos", async (req: Request, res: Response) => {
-  const { contratoId, dataEntregaPrevista, valorTotal, itens } = req.body;
+  const { empenhoId, dataEntregaPrevista, itens } = req.body;
 
   // Gera um número de pedido único.
   const numeroPedido = `PD-${new Date().getFullYear()}-${String(
@@ -3861,109 +3831,49 @@ app.post("/api/pedidos", async (req: Request, res: Response) => {
   ).slice(-6)}`;
 
   try {
+    if (!empenhoId) {
+      throw new ErroNegocio("Selecione o empenho que vai custear o pedido.");
+    }
+    if (!dataEntregaPrevista || Number.isNaN(new Date(dataEntregaPrevista).getTime())) {
+      throw new ErroNegocio("Informe a data de entrega prevista.");
+    }
+
+    const itensValidos = ((itens || []) as {
+      itemContratoId: string;
+      unidadeEducacionalId: string;
+      quantidade: number;
+    }[])
+      .filter((item) => Number(item.quantidade) > 0)
+      .map((item) => ({
+        itemContratoId: item.itemContratoId,
+        unidadeEducacionalId: item.unidadeEducacionalId,
+        quantidade: Number(item.quantidade),
+      }));
+
     const result = await prisma.$transaction(
       async (tx) => {
+        const { empenho, valorConsumido } = await consumirSaldoEmpenho(
+          tx,
+          empenhoId,
+          itensValidos
+        );
+
         const novoPedido = await tx.pedido.create({
           data: {
             numero: numeroPedido,
-            contratoId,
+            contratoId: empenho.contratoId,
+            empenhoId: empenho.id,
             dataPedido: new Date(),
             dataEntregaPrevista: new Date(dataEntregaPrevista),
-            valorTotal,
+            // Valor calculado no servidor com os preços do contrato.
+            valorTotal: valorConsumido,
             status: "pendente",
           },
         });
 
-        const itensValidos = (itens || []).filter(
-          (item: { quantidade?: number }) => Number(item.quantidade) > 0
-        );
-
-        if (itensValidos.length > 0) {
-          await tx.itemPedido.createMany({
-            data: itensValidos.map(
-              (item: {
-                itemContratoId: string;
-                unidadeEducacionalId: string;
-                quantidade: number;
-              }) => ({
-                pedidoId: novoPedido.id,
-                itemContratoId: item.itemContratoId,
-                unidadeEducacionalId: item.unidadeEducacionalId,
-                quantidade: Number(item.quantidade),
-              })
-            ),
-          });
-
-          // Busca as unidades envolvidas em lote para evitar N+1 consultas em pedidos grandes (ex: 109 escolas)
-          const unidadeIds = [
-            ...new Set<string>(
-              itensValidos.map(
-                (i: { unidadeEducacionalId: string }) => i.unidadeEducacionalId
-              )
-            ),
-          ];
-          const unidades = await tx.unidadeEducacional.findMany({
-            where: { id: { in: unidadeIds } },
-          });
-          const mapaUnidades = new Map(unidades.map((u) => [u.id, u]));
-
-          // Agrupa os decrementos por itemContratoId
-          const decrementosPorItem = new Map<
-            string,
-            { creche: number; escola: number; total: number }
-          >();
-
-          for (const item of itensValidos) {
-            const unidade = mapaUnidades.get(item.unidadeEducacionalId);
-            if (!unidade) throw new Error("Unidade educacional não encontrada.");
-
-            const isCreche =
-              (unidade.estudantesBercario || 0) > 0 ||
-              (unidade.estudantesMaternal || 0) > 0 ||
-              (unidade.estudantesPreEscola || 0) > 0;
-
-            const atual = decrementosPorItem.get(item.itemContratoId) || {
-              creche: 0,
-              escola: 0,
-              total: 0,
-            };
-            const qtd = Number(item.quantidade) || 0;
-            if (isCreche) {
-              atual.creche += qtd;
-            } else {
-              atual.escola += qtd;
-            }
-            atual.total += qtd;
-            decrementosPorItem.set(item.itemContratoId, atual);
-          }
-
-          for (const [itemContratoId, dec] of decrementosPorItem.entries()) {
-            const itemAtual = await tx.itemContrato.findUnique({
-              where: { id: itemContratoId },
-            });
-            if (!itemAtual) continue;
-
-            // Se a unidade tinha alunos de pré-escola mas o contrato concentrou o saldo em saldoEscola, desconta do saldo disponível
-            const usarSaldoEscolaParaCreche =
-              dec.creche > 0 && itemAtual.saldoCreche < dec.creche && itemAtual.saldoEscola >= dec.total;
-
-            const decCreche = usarSaldoEscolaParaCreche ? 0 : dec.creche;
-            const decEscola = usarSaldoEscolaParaCreche ? dec.total : dec.escola;
-
-            await tx.itemContrato.update({
-              where: { id: itemContratoId },
-              data: {
-                ...(decCreche > 0
-                  ? { saldoCreche: { decrement: decCreche } }
-                  : {}),
-                ...(decEscola > 0
-                  ? { saldoEscola: { decrement: decEscola } }
-                  : {}),
-                saldoAtual: { decrement: dec.total },
-              },
-            });
-          }
-        }
+        await tx.itemPedido.createMany({
+          data: itensValidos.map((item) => ({ ...item, pedidoId: novoPedido.id })),
+        });
 
         return novoPedido;
       },
@@ -3972,6 +3882,9 @@ app.post("/api/pedidos", async (req: Request, res: Response) => {
 
     res.status(201).json(result);
   } catch (error) {
+    if (error instanceof ErroNegocio) {
+      return res.status(error.status).json({ error: error.message });
+    }
     console.error("Erro ao criar pedido:", error);
     res.status(500).json({ error: "Não foi possível criar o pedido." });
   }
@@ -4463,6 +4376,7 @@ app.post(
           where: { id },
           include: {
             unidadeEducacional: true,
+            pedido: { select: { empenhoId: true } },
             itens: {
               include: {
                 itemPedido: {
@@ -4477,7 +4391,12 @@ app.post(
         });
 
         if (!recibo) {
-          throw new Error("Recibo não encontrado.");
+          throw new ErroNegocio("Recibo não encontrado.", 404);
+        }
+        // Mesma regra da tela: só recibos pendentes são confirmados. Confirmar de
+        // novo duplicaria a entrada no estoque e a devolução de saldo ao empenho.
+        if (recibo.status !== "pendente") {
+          throw new ErroNegocio("Este recibo já foi confirmado.", 409);
         }
 
         const motivoBaseDaMovimentacao = recibo.reciboOriginalId
@@ -4527,27 +4446,18 @@ app.post(
             include: { itemPedido: true },
           });
 
+          // O que não foi entregue volta ao saldo do empenho do pedido (ou ao
+          // contrato, em pedidos antigos ou de empenho anulado). Usa a quantidade
+          // solicitada NESTE recibo: num recibo complementar, ela é só a sobra.
           const diferenca =
-            itemRecibo.itemPedido.quantidade - Number(item.quantidadeRecebida);
+            itemRecibo.quantidadeSolicitada - Number(item.quantidadeRecebida);
           if (diferenca > 0) {
-            const contratoItem = await tx.itemContrato.findUnique({
-              where: { id: itemRecibo.itemPedido.itemContratoId },
-            });
-            if (contratoItem) {
-              const campoSaldoAjustar =
-                tipoEstoque === "creche" ? "saldoCreche" : "saldoEscola";
-              await tx.itemContrato.update({
-                where: { id: itemRecibo.itemPedido.itemContratoId },
-                data: {
-                  [campoSaldoAjustar]: {
-                    increment: diferenca,
-                  },
-                  saldoAtual: {
-                    increment: diferenca,
-                  },
-                },
-              });
-            }
+            await devolverSaldoNaoEntregue(
+              tx,
+              recibo.pedido.empenhoId,
+              itemRecibo.itemPedido.itemContratoId,
+              diferenca
+            );
           }
 
           if (Number(item.quantidadeRecebida) > 0) {
@@ -4705,6 +4615,9 @@ app.post(
         recibo: result,
       });
     } catch (error) {
+      if (error instanceof ErroNegocio) {
+        return res.status(error.status).json({ error: error.message });
+      }
       console.error("Erro ao confirmar recebimento:", error);
       const errorMessage =
         error instanceof Error ? error.message : "Erro desconhecido";
@@ -5393,32 +5306,9 @@ app.post(
           },
         });
 
-        // Lógica de atualização de saldo do contrato
-        const campoSaldoOrigem =
-          estoqueOrigem.tipoEstoque === "creche"
-            ? "saldoCreche"
-            : "saldoEscola";
-
-        if (tipoMovimentacao === "remanejamento") {
-          // Para remanejamento, apenas decrementa o saldo específico da origem.
-          /* FUNÇÃO DE DECREMENTO DESATIVADA... O SALDO NÃO É PARA SER ALTERADO CASO HAJA REMANEJAMENTO
-        await tx.itemContrato.update({
-          where: { id: estoqueOrigem.itemContratoId },
-          data: { [campoSaldoOrigem]: { decrement: quantidadeNum } },
-        });
-        */
-        } else {
-          // Para outras movimentações, ajusta o saldo específico E o saldo total.
-          const valorAjuste =
-            tipoMovimentacao === "entrada" ? quantidadeNum : -quantidadeNum;
-          await tx.itemContrato.update({
-            where: { id: estoqueOrigem.itemContratoId },
-            data: {
-              [campoSaldoOrigem]: { increment: valorAjuste },
-              saldoAtual: { increment: valorAjuste },
-            },
-          });
-        }
+        // Movimentações do estoque físico da unidade (saída, ajuste, descarte,
+        // remanejamento) não alteram saldos de contrato nem de empenho: esses saldos
+        // só mudam com empenhos, pedidos e confirmações de recebimento.
 
         // 4. Cria o registro de movimentação de SAÍDA (na origem)
         const movimentacaoSaida = await tx.movimentacaoEstoque.create({
@@ -5504,15 +5394,6 @@ app.post(
             });
           }
 
-          // E. Incrementa o saldo específico (`saldoCreche` ou `saldoEscola`) do item no contrato para o destino
-          // Lógica desativada...
-          /*
-        const campoSaldoDestino = tipoEstoqueDestino === "creche" ? "saldoCreche" : "saldoEscola";
-        await tx.itemContrato.update({
-            where: { id: estoqueOrigem.itemContratoId },
-            data: { [campoSaldoDestino]: { increment: quantidadeNum } },
-        });
-        */
           // F. Cria o registro da movimentação de ENTRADA no destino
           await tx.movimentacaoEstoque.create({
             data: {
@@ -5624,21 +5505,7 @@ app.post(
           },
         });
 
-        // NOVO: Atualiza o saldo do contrato com base no tipo de estoque
-        const campoSaldoAjustar =
-          estoque.tipoEstoque === "creche" ? "saldoCreche" : "saldoEscola";
-
-        await tx.itemContrato.update({
-          where: { id: estoque.itemContratoId },
-          data: {
-            [campoSaldoAjustar]: {
-              decrement: quantidadeSaida,
-            },
-            saldoAtual: {
-              decrement: quantidadeSaida,
-            },
-          },
-        });
+        // A saída do estoque da unidade não altera saldo de contrato nem de empenho.
 
         const movimentacao = await tx.movimentacaoEstoque.create({
           data: {
@@ -6835,36 +6702,34 @@ app.get("/api/dashboard-data", async (req: Request, res: Response) => {
     }
 
     // Alertas e Informações Importantes
-    // Itens com Saldo Baixo
-    const allItemsContrato = await prisma.itemContrato.findMany({
-      where: {
-        quantidadeOriginal: { gt: 0 },
-      },
+    // Itens com Saldo Baixo: o estoque disponível para pedidos é o dos empenhos
+    // ativos, então o alerta compara o saldo de cada item empenhado com o total
+    // empenhado. Mantém o formato (id, nome, saldoAtual, quantidadeOriginal,
+    // unidadeMedida) esperado pelo dashboard.
+    const itensEmpenhados = await prisma.itemEmpenho.findMany({
+      where: { quantidade: { gt: 0 }, empenho: { status: "ativo" } },
       include: {
-        unidadeMedida: true,
-        // Adicionado include para contrato e fornecedor
-        contrato: {
-          select: {
-            fornecedor: {
-              select: {
-                nome: true, // Apenas o nome do fornecedor é necessário
-              },
-            },
+        empenho: { select: { numero: true, tipoUnidade: true } },
+        itemContrato: {
+          include: {
+            unidadeMedida: true,
+            contrato: { select: { fornecedor: { select: { nome: true } } } },
           },
         },
       },
     });
 
-    const itensComSaldoBaixo = allItemsContrato
-      .filter((item) => {
-        return item.saldoAtual / item.quantidadeOriginal < 0.2;
-      })
-      .sort(
-        (a, b) =>
-          a.saldoAtual / a.quantidadeOriginal -
-          b.saldoAtual / b.quantidadeOriginal
-      )
-      .slice(0, 3); // Limitar a 3 para o dashboard
+    const itensComSaldoBaixo = itensEmpenhados
+      .filter((item) => item.saldo / item.quantidade < 0.2)
+      .sort((a, b) => a.saldo / a.quantidade - b.saldo / b.quantidade)
+      .slice(0, 3) // Limitar a 3 para o dashboard
+      .map((item) => ({
+        ...item.itemContrato,
+        id: item.id,
+        saldoAtual: item.saldo,
+        quantidadeOriginal: item.quantidade,
+        empenho: item.empenho,
+      }));
 
     // Contratos Próximos do Vencimento (30 dias)
     const today = new Date();
@@ -8116,6 +7981,14 @@ registrarAssistente({
   prisma,
   authenticateToken: authenticateToken as unknown as RequestHandler,
   requireAdmin: requireAdmin as unknown as RequestHandler,
+  requireCategoria: requireCategoria as unknown as (...c: string[]) => RequestHandler,
+});
+
+// Fichas financeiras (QDD) e empenhos (administração e financeiro).
+registrarFinanceiro({
+  app,
+  prisma,
+  authenticateToken: authenticateToken as unknown as RequestHandler,
   requireCategoria: requireCategoria as unknown as (...c: string[]) => RequestHandler,
 });
 

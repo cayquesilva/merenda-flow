@@ -21,7 +21,8 @@ export type UserCategory =
   | "gerencia_nutricao"
   | "comissao_recebimento"
   | "nutricionistas_externas"
-  | "gerencia_almoxarifado";
+  | "gerencia_almoxarifado"
+  | "financeiro";
 
 export interface Permission {
   module: string;
@@ -35,6 +36,8 @@ export interface UserPermissions {
 export type ModuleName =
   | "dashboard"
   | "contratos"
+  | "fichas"
+  | "empenhos"
   | "fornecedores"
   | "unidades"
   | "pedidos"
@@ -71,6 +74,14 @@ export const USER_CATEGORIES: Partial<
       dashboard: { module: "dashboard", actions: ["read"] },
       contratos: {
         module: "contratos",
+        actions: ["read", "create", "update", "delete"],
+      },
+      fichas: {
+        module: "fichas",
+        actions: ["read", "create", "update", "delete"],
+      },
+      empenhos: {
+        module: "empenhos",
         actions: ["read", "create", "update", "delete"],
       },
       fornecedores: {
@@ -130,6 +141,8 @@ export const USER_CATEGORIES: Partial<
     permissions: {
       dashboard: { module: "dashboard", actions: ["read"] },
       contratos: { module: "contratos", actions: ["read", "create", "update"] },
+      // Leitura: a nutrição escolhe o empenho ao montar os pedidos.
+      empenhos: { module: "empenhos", actions: ["read"] },
       fornecedores: {
         module: "fornecedores",
         actions: ["read", "create", "update"],
@@ -165,6 +178,22 @@ export const USER_CATEGORIES: Partial<
       fornecedores: { module: "fornecedores", actions: ["read"] },
       unidades: { module: "unidades", actions: ["read"] },
       relatorios: { module: "relatorios", actions: ["read", "create"] },
+    },
+  },
+  financeiro: {
+    label: "Financeiro",
+    permissions: {
+      dashboard: { module: "dashboard", actions: ["read"] },
+      fichas: {
+        module: "fichas",
+        actions: ["read", "create", "update", "delete"],
+      },
+      contratos: { module: "contratos", actions: ["read"] },
+      empenhos: {
+        module: "empenhos",
+        actions: ["read", "create", "update", "delete"],
+      },
+      fornecedores: { module: "fornecedores", actions: ["read"] },
     },
   },
   comissao_recebimento: {

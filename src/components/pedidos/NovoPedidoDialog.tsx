@@ -16,7 +16,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -45,6 +44,14 @@ import {
   DadosFormularioAlimentado,
   construirItensPedidoFormDeMapeamento,
 } from "./ImportPedidoDialog";
+import {
+  chamarApi,
+  Empenho,
+  formatarQtd,
+  formatarReais,
+  rotuloEmpenho,
+  rotuloTipoUnidade,
+} from "@/lib/financeiro";
 
 // Interface para o item de contrato com a nova estrutura de estoque
 interface ItemContratoDetalhado extends ItemContrato {
@@ -109,9 +116,15 @@ export function NovoPedidoDialog({
   const [isLoading, setIsLoading] = useState(false);
   const [isImportingPlanilha, setIsImportingPlanilha] = useState(false);
   const [tiposEstudante, setTiposEstudante] = useState<TipoEstudante[]>([]);
+  // O tipo de unidade do pedido vem do empenho escolhido.
   const [tipoDePedidoAtivo, setTipoDePedidoAtivo] = useState<
     "creche" | "escola" | null
-  >(null); // NOVO ESTADO
+  >(null);
+  // Empenhos ativos do contrato selecionado e o empenho que custeia o pedido.
+  const [empenhos, setEmpenhos] = useState<Empenho[]>([]);
+  const [empenhoSelecionado, setEmpenhoSelecionado] = useState<Empenho | null>(
+    null
+  );
   const [buscaUnidade, setBuscaUnidade] = useState("");
   const [apenasComQuantidade, setApenasComQuantidade] = useState(false);
 
@@ -123,7 +136,39 @@ export function NovoPedidoDialog({
     ItemContratoDetalhado[]
   >([]);
 
+  // Busca os empenhos ativos do contrato; se informado, já seleciona um deles.
+  const carregarEmpenhos = async (contratoId: string, selecionarId?: string) => {
+    try {
+      const lista = await chamarApi<Empenho[]>(
+        `/api/empenhos?contratoId=${contratoId}&status=ativo`
+      );
+      setEmpenhos(lista);
+      const escolhido = selecionarId
+        ? lista.find((e) => e.id === selecionarId) ?? null
+        : null;
+      setEmpenhoSelecionado(escolhido);
+      if (escolhido) setTipoDePedidoAtivo(escolhido.tipoUnidade);
+    } catch (error) {
+      setEmpenhos([]);
+      toast({
+        title: "Erro ao carregar empenhos",
+        description: (error as Error).message,
+        variant: "destructive",
+      });
+    }
+  };
+
   const aplicarDadosAlimentados = (dados: DadosFormularioAlimentado) => {
+    if (dados.contrato) {
+      carregarEmpenhos(dados.contrato.id, dados.empenhoId);
+    }
+    if (dados.itensNaoEncontrados && dados.itensNaoEncontrados.length > 0) {
+      toast({
+        title: "Itens fora do empenho",
+        description: `Não entraram no pedido: ${dados.itensNaoEncontrados.join(", ")}.`,
+        variant: "destructive",
+      });
+    }
     if (dados.contrato) {
       setContratoSelecionado(dados.contrato);
       setSelectedContratoId(dados.contrato.id);
@@ -226,7 +271,9 @@ export function NovoPedidoDialog({
       setDataEntrega("");
       setSelectedContratoId(undefined);
       setItensContratoComPercapita([]);
-      setTipoDePedidoAtivo(null); // RESETAR AQUI
+      setTipoDePedidoAtivo(null);
+      setEmpenhos([]);
+      setEmpenhoSelecionado(null);
       setBuscaUnidade("");
       setApenasComQuantidade(false);
       onClearDadosImportados?.();
@@ -238,14 +285,21 @@ export function NovoPedidoDialog({
   ) => {
     const selectedFile = e.target.files?.[0];
     if (!selectedFile) return;
+    if (!empenhoSelecionado) {
+      toast({
+        title: "Selecione o empenho",
+        description: "Escolha o contrato e o empenho antes de alimentar via planilha.",
+        variant: "destructive",
+      });
+      if (fileInputPlanilhaRef.current) fileInputPlanilhaRef.current.value = "";
+      return;
+    }
 
     setIsImportingPlanilha(true);
     try {
       const formData = new FormData();
       formData.append("file", selectedFile);
-      if (selectedContratoId) {
-        formData.append("contratoId", selectedContratoId);
-      }
+      formData.append("empenhoId", empenhoSelecionado.id);
       if (dataEntrega) {
         formData.append("dataEntregaPrevista", dataEntrega);
       }
@@ -295,14 +349,16 @@ export function NovoPedidoDialog({
 
   const handleSelecionarContrato = async (contratoId: string) => {
     setSelectedContratoId(contratoId);
+    setEmpenhoSelecionado(null);
+    setTipoDePedidoAtivo(null);
     if (!contratoId) {
       setContratoSelecionado(null);
       setItensPedido([]);
       setItensContratoComPercapita([]);
-      setTipoDePedidoAtivo(null); // E RESETAR AQUI TAMBÉM
-
+      setEmpenhos([]);
       return;
     }
+    carregarEmpenhos(contratoId);
     setIsLoading(true);
     try {
       const [contratoRes, itensPercapitaRes] = await Promise.all([
@@ -340,6 +396,19 @@ export function NovoPedidoDialog({
       setIsLoading(false);
     }
   };
+
+  // Trocar o empenho muda o público (escolas/creches) e os saldos: recomeça os itens.
+  const handleSelecionarEmpenho = (empenhoId: string) => {
+    const empenho = empenhos.find((e) => e.id === empenhoId) ?? null;
+    setEmpenhoSelecionado(empenho);
+    setTipoDePedidoAtivo(empenho?.tipoUnidade ?? null);
+    setItensPedido([]);
+  };
+
+  // Saldo de cada item no empenho selecionado.
+  const saldoNoEmpenho = new Map(
+    (empenhoSelecionado?.itens ?? []).map((i) => [i.itemContratoId, i.saldo])
+  );
 
   const calcularSugestaoQuantidade = (
     itemContrato: ItemContratoDetalhado,
@@ -471,6 +540,7 @@ export function NovoPedidoDialog({
 
   const handleAdicionarItem = (item: ItemContratoDetalhado) => {
     if (itensPedido.find((ip) => ip.itemContrato.id === item.id)) return;
+    if (!empenhoSelecionado) return;
 
     const unidadesBase = unidades.map((u) => {
       const isCreche =
@@ -488,30 +558,8 @@ export function NovoPedidoDialog({
       };
     });
 
-    // Determina a aba ativa caso ainda não tenha sido definida na sessão
-    let abaAtiva: "creche" | "escola" = tipoDePedidoAtivo ?? "escola";
-    if (!tipoDePedidoAtivo) {
-      const temSugestaoEscola = unidadesBase.some(
-        (u) => u.tipoEstoque === "escola" && u.sugestao > 0
-      );
-      const temSugestaoCreche = unidadesBase.some(
-        (u) => u.tipoEstoque === "creche" && u.sugestao > 0
-      );
-
-      if (!temSugestaoEscola && temSugestaoCreche) {
-        abaAtiva = "creche";
-      } else if (
-        !temSugestaoEscola &&
-        !temSugestaoCreche &&
-        item.saldoEscola <= 0 &&
-        item.saldoCreche > 0
-      ) {
-        abaAtiva = "creche";
-      } else {
-        abaAtiva = "escola";
-      }
-      setTipoDePedidoAtivo(abaAtiva);
-    }
+    // Só as unidades do tipo do empenho recebem quantidade.
+    const abaAtiva = empenhoSelecionado.tipoUnidade;
 
     const unidadesComSugestao = unidadesBase.map((u) => ({
       ...u,
@@ -525,39 +573,6 @@ export function NovoPedidoDialog({
         unidades: unidadesComSugestao,
       },
     ]);
-  };
-
-  const handleTabChange = (novoTipoAtivo: "creche" | "escola") => {
-    // Define o tipo de pedido para a sessão atual do diálogo
-    setTipoDePedidoAtivo(novoTipoAtivo);
-
-    // Itera sobre todos os itens já adicionados ao pedido e preenche automaticamente com o sugerido da aba selecionada
-    setItensPedido((prevItens) =>
-      prevItens.map((item) => {
-        const novasUnidades = item.unidades.map((unidade) => {
-          if (unidade.tipoEstoque === novoTipoAtivo) {
-            const unidadeCompleta = unidades.find(
-              (u) => u.id === unidade.unidadeId
-            );
-            const sugestao =
-              unidade.sugestao > 0
-                ? unidade.sugestao
-                : unidadeCompleta
-                ? calcularSugestaoQuantidade(item.itemContrato, unidadeCompleta)
-                : 0;
-            return {
-              ...unidade,
-              sugestao,
-              quantidade:
-                unidade.quantidade > 0 ? unidade.quantidade : sugestao,
-            };
-          }
-          return { ...unidade, quantidade: 0 };
-        });
-
-        return { ...item, unidades: novasUnidades };
-      })
-    );
   };
 
   const handleRemoverItem = (itemId: string) =>
@@ -586,8 +601,12 @@ export function NovoPedidoDialog({
     );
   };
 
+  // Conta só as unidades do tipo do empenho (as demais nunca vão no pedido).
+  const unidadesDoTipo = (item: ItemPedidoForm) =>
+    item.unidades.filter((u) => u.tipoEstoque === tipoDePedidoAtivo);
+
   const calcularQuantidadeTotalItem = (item: ItemPedidoForm) =>
-    item.unidades.reduce((sum, u) => sum + u.quantidade, 0);
+    unidadesDoTipo(item).reduce((sum, u) => sum + u.quantidade, 0);
 
   const calcularTotalItem = (item: ItemPedidoForm) =>
     calcularQuantidadeTotalItem(item) * item.itemContrato.valorUnitario;
@@ -602,10 +621,10 @@ export function NovoPedidoDialog({
     itensPedido.reduce((sum, item) => sum + calcularTotalItem(item), 0);
 
   const validarPedido = () => {
-    if (!contratoSelecionado || !dataEntrega) {
+    if (!contratoSelecionado || !empenhoSelecionado || !dataEntrega) {
       toast({
         title: "Campos obrigatórios",
-        description: "Selecione o contrato e o prazo de entrega.",
+        description: "Selecione o contrato, o empenho e o prazo de entrega.",
         variant: "destructive",
       });
       return false;
@@ -630,58 +649,40 @@ export function NovoPedidoDialog({
       return false;
     }
 
-    const saldosCreche: Record<string, number> = {};
-    const saldosEscola: Record<string, number> = {};
-    const saldosAtuais: Record<string, number> = {};
-
-    contratoSelecionado.itens.forEach((item) => {
-      saldosCreche[item.id] = item.saldoCreche;
-      saldosEscola[item.id] = item.saldoEscola;
-      saldosAtuais[item.id] = item.saldoAtual;
-    });
-
+    // O saldo é o do empenho (quantidade por item e valor em reais).
     for (const item of itensPedido) {
-      let totalCrechePedido = 0;
-      let totalEscolaPedido = 0;
+      const saldo = saldoNoEmpenho.get(item.itemContrato.id);
+      if (saldo === undefined) {
+        toast({
+          title: "Item fora do empenho",
+          description: `O item "${item.itemContrato.nome}" não faz parte do empenho ${empenhoSelecionado.numero}.`,
+          variant: "destructive",
+        });
+        return false;
+      }
+      if (calcularQuantidadeTotalItem(item) > saldo + 1e-9) {
+        toast({
+          title: "Saldo do empenho insuficiente",
+          description: `O item "${item.itemContrato.nome}" ultrapassa o saldo do empenho (${formatarQtd(
+            saldo
+          )} ${item.itemContrato.unidadeMedida.sigla}).`,
+          variant: "destructive",
+        });
+        return false;
+      }
+    }
 
-      item.unidades.forEach((u) => {
-        if (u.tipoEstoque === "creche") {
-          totalCrechePedido += u.quantidade;
-        } else {
-          totalEscolaPedido += u.quantidade;
-        }
+    if (calcularTotalPedido() > empenhoSelecionado.saldoValor + 0.005) {
+      toast({
+        title: "Saldo do empenho insuficiente",
+        description: `O pedido (${formatarReais(
+          calcularTotalPedido()
+        )}) ultrapassa o saldo em reais do empenho (${formatarReais(
+          empenhoSelecionado.saldoValor
+        )}).`,
+        variant: "destructive",
       });
-
-      const saldoCrecheDisp =
-        saldosCreche[item.itemContrato.id] ?? item.itemContrato.saldoCreche ?? 0;
-      const saldoEscolaDisp =
-        saldosEscola[item.itemContrato.id] ?? item.itemContrato.saldoEscola ?? 0;
-      const saldoTotalDisp =
-        saldosAtuais[item.itemContrato.id] ?? item.itemContrato.saldoAtual ?? 0;
-
-      if (
-        totalCrechePedido + totalEscolaPedido > saldoTotalDisp &&
-        totalCrechePedido > saldoCrecheDisp
-      ) {
-        toast({
-          title: "Saldo Insuficiente (Creche)",
-          description: `O item "${item.itemContrato.nome}" ultrapassa o saldo disponível para creches.`,
-          variant: "destructive",
-        });
-        return false;
-      }
-
-      if (
-        totalCrechePedido + totalEscolaPedido > saldoTotalDisp &&
-        totalEscolaPedido > saldoEscolaDisp
-      ) {
-        toast({
-          title: "Saldo Insuficiente (Escola)",
-          description: `O item "${item.itemContrato.nome}" ultrapassa o saldo disponível para escolas.`,
-          variant: "destructive",
-        });
-        return false;
-      }
+      return false;
     }
 
     return true;
@@ -692,7 +693,7 @@ export function NovoPedidoDialog({
 
     setIsLoading(true);
     const itensPayload = itensPedido.flatMap((item) =>
-      item.unidades
+      unidadesDoTipo(item)
         .filter((u) => u.quantidade > 0)
         .map((u) => ({
           itemContratoId: item.itemContrato.id,
@@ -701,10 +702,10 @@ export function NovoPedidoDialog({
         }))
     );
 
+    // O contrato e o valor total são definidos no servidor a partir do empenho.
     const pedidoPayload = {
-      contratoId: contratoSelecionado?.id,
+      empenhoId: empenhoSelecionado?.id,
       dataEntregaPrevista: dataEntrega,
-      valorTotal: calcularTotalPedido(),
       itens: itensPayload,
     };
 
@@ -742,12 +743,20 @@ export function NovoPedidoDialog({
     }
   };
 
-  const itensDisponiveis =
-    itensContratoComPercapita.filter(
-      (item) =>
-        (item.saldoCreche > 0 || item.saldoEscola > 0 || item.saldoAtual > 0) &&
-        !itensPedido.find((ip) => ip.itemContrato.id === item.id)
-    ) || [];
+  // Itens com saldo no empenho escolhido que ainda não estão no pedido.
+  const itensDisponiveis = empenhoSelecionado
+    ? itensContratoComPercapita.filter(
+        (item) =>
+          (saldoNoEmpenho.get(item.id) ?? 0) > 0 &&
+          !itensPedido.find((ip) => ip.itemContrato.id === item.id)
+      )
+    : [];
+
+  const unidadeVisivel = (unidade: ItemPedidoForm["unidades"][number]) =>
+    unidade.tipoEstoque === tipoDePedidoAtivo &&
+    (!buscaUnidade ||
+      unidade.unidadeNome.toLowerCase().includes(buscaUnidade.toLowerCase())) &&
+    (!apenasComQuantidade || unidade.quantidade > 0);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -766,8 +775,8 @@ export function NovoPedidoDialog({
                 Novo Pedido
               </DialogTitle>
               <DialogDescription>
-                Selecione um contrato manualmente ou alimente os dados a partir
-                de uma planilha (.xlsx / .csv)
+                Escolha o contrato e o empenho que vai custear o pedido; depois
+                monte os itens manualmente ou a partir de uma planilha (.xlsx / .csv)
               </DialogDescription>
             </div>
             <div>
@@ -783,7 +792,12 @@ export function NovoPedidoDialog({
                 variant="outline"
                 size="sm"
                 onClick={() => fileInputPlanilhaRef.current?.click()}
-                disabled={isLoading || isImportingPlanilha}
+                disabled={isLoading || isImportingPlanilha || !empenhoSelecionado}
+                title={
+                  empenhoSelecionado
+                    ? undefined
+                    : "Selecione o contrato e o empenho primeiro"
+                }
               >
                 {isImportingPlanilha ? (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -802,7 +816,7 @@ export function NovoPedidoDialog({
           </div>
         ) : (
           <div className="flex-1 min-h-0 overflow-y-auto pr-2 py-3 space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <Label htmlFor="contrato">Contrato *</Label>
                 <Select
@@ -822,6 +836,40 @@ export function NovoPedidoDialog({
                 </Select>
               </div>
               <div>
+                <Label htmlFor="empenho">Empenho *</Label>
+                <Select
+                  value={empenhoSelecionado?.id ?? ""}
+                  onValueChange={handleSelecionarEmpenho}
+                  disabled={!selectedContratoId}
+                >
+                  <SelectTrigger id="empenho">
+                    <SelectValue
+                      placeholder={
+                        !selectedContratoId
+                          ? "Selecione o contrato primeiro"
+                          : empenhos.length === 0
+                          ? "Nenhum empenho ativo neste contrato"
+                          : "Selecione o empenho"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {empenhos.map((empenho) => (
+                      <SelectItem key={empenho.id} value={empenho.id}>
+                        {rotuloEmpenho(empenho)} · saldo{" "}
+                        {formatarReais(empenho.saldoValor)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {selectedContratoId && empenhos.length === 0 && (
+                  <p className="mt-1 text-xs text-destructive">
+                    Este contrato não tem empenho ativo. Peça ao Financeiro para
+                    registrar um empenho.
+                  </p>
+                )}
+              </div>
+              <div>
                 <Label htmlFor="dataEntrega">Prazo de Entrega *</Label>
                 <DatePicker
                   id="dataEntrega"
@@ -831,14 +879,23 @@ export function NovoPedidoDialog({
               </div>
             </div>
 
-            {contratoSelecionado && (
+            {contratoSelecionado && empenhoSelecionado && (
               <>
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <Badge>
+                    Pedido para {rotuloTipoUnidade(empenhoSelecionado.tipoUnidade)}s
+                  </Badge>
+                  <span className="text-muted-foreground">
+                    Definido pelo empenho {empenhoSelecionado.numero} · saldo{" "}
+                    {formatarReais(empenhoSelecionado.saldoValor)}
+                  </span>
+                </div>
                 {itensDisponiveis.length > 0 && (
                   <Card>
                     <CardHeader className="py-3 px-4">
                       <CardTitle className="flex items-center gap-2 text-base">
                         <Package2 className="h-4 w-4" />
-                        Itens Disponíveis no Contrato ({itensDisponiveis.length})
+                        Itens Disponíveis no Empenho ({itensDisponiveis.length})
                       </CardTitle>
                     </CardHeader>
                     <CardContent className="px-4 pb-4">
@@ -851,8 +908,8 @@ export function NovoPedidoDialog({
                                   {item.nome}
                                 </h4>
                                 <p className="text-xs text-muted-foreground">
-                                  Saldo: Cre: {item.saldoCreche} | Esc:{" "}
-                                  {item.saldoEscola} | Total: {item.saldoAtual}{" "}
+                                  Saldo no empenho:{" "}
+                                  {formatarQtd(saldoNoEmpenho.get(item.id))}{" "}
                                   {item.unidadeMedida.sigla}
                                 </p>
                                 <p className="text-xs text-muted-foreground">
@@ -927,8 +984,10 @@ export function NovoPedidoDialog({
                                     {item.itemContrato.nome}
                                   </h4>
                                   <p className="text-sm text-muted-foreground">
-                                    Saldo disponível:{" "}
-                                    {item.itemContrato.saldoAtual}{" "}
+                                    Saldo no empenho:{" "}
+                                    {formatarQtd(
+                                      saldoNoEmpenho.get(item.itemContrato.id)
+                                    )}{" "}
                                     {item.itemContrato.unidadeMedida.sigla} | R${" "}
                                     {item.itemContrato.valorUnitario.toFixed(2)}{" "}
                                     / {item.itemContrato.unidadeMedida.sigla}
@@ -955,134 +1014,44 @@ export function NovoPedidoDialog({
                                   </Button>
                                 </div>
                               </div>
-                              {/* Estrutura de Abas para separar Creches e Escolas */}
-                              <Tabs
-                                defaultValue="escola"
-                                className="w-full"
-                                value={tipoDePedidoAtivo ?? "escola"}
-                                onValueChange={(value) =>
-                                  handleTabChange(value as "creche" | "escola")
-                                }
-                              >
-                                <TabsList className="grid w-full max-w-md grid-cols-2">
-                                  <TabsTrigger value="creche">
-                                    Pedido para Creches
-                                  </TabsTrigger>
-                                  <TabsTrigger value="escola">
-                                    Pedido para Escolas
-                                  </TabsTrigger>
-                                </TabsList>
-
-                                {/* Conteúdo da Aba de Creches */}
-                                <TabsContent value="creche">
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 mt-4 max-h-[60vh] overflow-y-auto pr-1">
-                                    {item.unidades
-                                      .filter(
-                                        (unidade) =>
-                                          unidade.tipoEstoque === "creche" &&
-                                          (!buscaUnidade ||
-                                            unidade.unidadeNome
-                                              .toLowerCase()
-                                              .includes(
-                                                buscaUnidade.toLowerCase()
-                                              )) &&
-                                          (!apenasComQuantidade ||
-                                            unidade.quantidade > 0)
-                                      )
-                                      .map((unidade) => (
-                                        <div
-                                          key={unidade.unidadeId}
-                                          className="space-y-2 p-2.5 rounded border bg-muted/10"
-                                        >
-                                          <Label className="text-xs font-medium">
-                                            <div className="flex items-center gap-1" title={unidade.unidadeNome}>
-                                              <Building2 className="h-3 w-3 shrink-0" />
-                                              <span className="truncate">
-                                                {unidade.unidadeNome}
-                                              </span>
-                                            </div>
-                                          </Label>
-                                          <Input
-                                            type="number"
-                                            min="0"
-                                            max={item.itemContrato.saldoCreche}
-                                            value={unidade.quantidade || 0}
-                                            onChange={(e) =>
-                                              handleQuantidadeChange(
-                                                item.itemContrato.id,
-                                                unidade.unidadeId,
-                                                parseInt(e.target.value) || 0
-                                              )
-                                            }
-                                            className="h-8"
-                                          />
-                                          <p className="text-[11px] text-muted-foreground">
-                                            Sugerido: {unidade.sugestao}{" "}
-                                            {
-                                              item.itemContrato.unidadeMedida
-                                                .sigla
-                                            }
-                                          </p>
+                              {/* Unidades do tipo definido pelo empenho (escolas ou creches) */}
+                              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 max-h-[60vh] overflow-y-auto pr-1">
+                                {item.unidades
+                                  .filter(unidadeVisivel)
+                                  .map((unidade) => (
+                                    <div
+                                      key={unidade.unidadeId}
+                                      className="space-y-2 p-2.5 rounded border bg-muted/10"
+                                    >
+                                      <Label className="text-xs font-medium">
+                                        <div className="flex items-center gap-1" title={unidade.unidadeNome}>
+                                          <Building2 className="h-3 w-3 shrink-0" />
+                                          <span className="truncate">
+                                            {unidade.unidadeNome}
+                                          </span>
                                         </div>
-                                      ))}
-                                  </div>
-                                </TabsContent>
-
-                                {/* Conteúdo da Aba de Escolas */}
-                                <TabsContent value="escola">
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 mt-4 max-h-[60vh] overflow-y-auto pr-1">
-                                    {item.unidades
-                                      .filter(
-                                        (unidade) =>
-                                          unidade.tipoEstoque === "escola" &&
-                                          (!buscaUnidade ||
-                                            unidade.unidadeNome
-                                              .toLowerCase()
-                                              .includes(
-                                                buscaUnidade.toLowerCase()
-                                              )) &&
-                                          (!apenasComQuantidade ||
-                                            unidade.quantidade > 0)
-                                      )
-                                      .map((unidade) => (
-                                        <div
-                                          key={unidade.unidadeId}
-                                          className="space-y-2 p-2.5 rounded border bg-muted/10"
-                                        >
-                                          <Label className="text-xs font-medium">
-                                            <div className="flex items-center gap-1" title={unidade.unidadeNome}>
-                                              <Building2 className="h-3 w-3 shrink-0" />
-                                              <span className="truncate">
-                                                {unidade.unidadeNome}
-                                              </span>
-                                            </div>
-                                          </Label>
-                                          <Input
-                                            type="number"
-                                            min="0"
-                                            max={item.itemContrato.saldoEscola}
-                                            value={unidade.quantidade || 0}
-                                            onChange={(e) =>
-                                              handleQuantidadeChange(
-                                                item.itemContrato.id,
-                                                unidade.unidadeId,
-                                                parseInt(e.target.value) || 0
-                                              )
-                                            }
-                                            className="h-8"
-                                          />
-                                          <p className="text-[11px] text-muted-foreground">
-                                            Sugerido: {unidade.sugestao}{" "}
-                                            {
-                                              item.itemContrato.unidadeMedida
-                                                .sigla
-                                            }
-                                          </p>
-                                        </div>
-                                      ))}
-                                  </div>
-                                </TabsContent>
-                              </Tabs>
+                                      </Label>
+                                      <Input
+                                        type="number"
+                                        min="0"
+                                        max={saldoNoEmpenho.get(item.itemContrato.id)}
+                                        value={unidade.quantidade || 0}
+                                        onChange={(e) =>
+                                          handleQuantidadeChange(
+                                            item.itemContrato.id,
+                                            unidade.unidadeId,
+                                            parseInt(e.target.value) || 0
+                                          )
+                                        }
+                                        className="h-8"
+                                      />
+                                      <p className="text-[11px] text-muted-foreground">
+                                        Sugerido: {unidade.sugestao}{" "}
+                                        {item.itemContrato.unidadeMedida.sigla}
+                                      </p>
+                                    </div>
+                                  ))}
+                              </div>
                             </div>
                           );
                         })}
@@ -1130,6 +1099,7 @@ export function NovoPedidoDialog({
               disabled={
                 isLoading ||
                 !contratoSelecionado ||
+                !empenhoSelecionado ||
                 itensPedido.length === 0 ||
                 calcularQuantidadeTotalPedido() <= 0
               }

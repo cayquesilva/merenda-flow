@@ -301,6 +301,12 @@ Retorna um contrato específico com todos os detalhes.
 }
 ```
 
+> Em cada item, `quantidadeOriginal` é a quantidade total contratada e
+> `saldoAtual` o saldo ainda não empenhado. `GET /contratos/:id` traz também
+> `item.empenhos`, com quantidade e saldo dos empenhos ativos por tipo de
+> unidade (`escola`/`creche`). Os campos `quantidadeCreche`, `quantidadeEscola`,
+> `saldoCreche` e `saldoEscola` são legados e não são mais usados.
+
 ### GET `/contratos-ativos`
 Lista apenas os contratos ativos (para seleção em pedidos).
 
@@ -320,15 +326,119 @@ Cria um novo contrato.
       "nome": "Feijão Preto",
       "unidadeMedidaId": "uuid",
       "valorUnitario": 8.90,
-      "quantidadeOriginal": 5000,
-      "saldoAtual": 5000
+      "quantidadeOriginal": 5000
     }
   ]
 }
 ```
 
 ### PUT `/contratos/:id`
-Atualiza um contrato existente (apenas dados básicos, não os itens).
+Atualiza um contrato existente. A quantidade de um item não pode ficar abaixo
+do que já foi empenhado, e itens usados em empenhos, pedidos ou estoques não
+podem ser removidos.
+
+### DELETE `/contratos/:id`
+Exclui um contrato sem empenhos nem pedidos (`409` caso contrário).
+
+---
+
+## 💰 Fichas Financeiras (QDD)
+
+Acesso: `admin` e `financeiro`.
+
+### GET `/fichas`
+Lista as fichas, com `valorEmpenhado` (total ainda comprometido em empenhos).
+
+**Query Parameters:**
+- `q` (opcional): busca por número ou descritivo
+- `fonteRecurso` (opcional): `QSE`, `ORDINARIO` ou `PNAI`
+- `tipoUnidade` (opcional): `creche` ou `escola`
+- `ativo` (opcional): `true` ou `false`
+
+### GET `/fichas/:id`
+Retorna uma ficha com seus empenhos.
+
+### POST `/fichas`
+Cria uma ficha. O saldo disponível começa igual ao valor total.
+
+**Body:**
+```json
+{
+  "numero": "2.031",
+  "descricao": "Alimentação escolar - creches",
+  "fonteRecurso": "PNAI",
+  "tipoUnidade": "creche",
+  "valorTotal": 150000.00
+}
+```
+
+### PUT `/fichas/:id`
+Atualiza uma ficha. O valor total não pode ficar abaixo do já empenhado, e
+fonte de recurso e tipo de unidade não mudam depois que a ficha é usada.
+
+### DELETE `/fichas/:id`
+Exclui uma ficha nunca usada em empenho (`409` caso contrário).
+
+---
+
+## 📑 Empenhos
+
+Leitura: `admin`, `financeiro` e `gerencia_nutricao`. Cadastro e anulação:
+`admin` e `financeiro`.
+
+O empenho é o elo entre o contrato e os pedidos. Ao ser registrado:
+- o valor global sai do saldo das fichas escolhidas (uma ou mais, do mesmo tipo de unidade do empenho);
+- a quantidade de cada item sai do saldo do contrato (`saldoAtual`, "a empenhar"), que nunca fica negativo.
+
+Um contrato só pode ter um empenho ativo por tipo de unidade e fonte de recurso:
+outro empenho é aceito se usar fontes diferentes ou for de outro tipo de unidade
+(`409` caso contrário).
+
+### GET `/empenhos`
+Lista os empenhos com contrato, fontes e itens.
+
+**Query Parameters:**
+- `q` (opcional): busca por número do empenho ou do contrato
+- `contratoId` (opcional)
+- `tipoUnidade` (opcional): `creche` ou `escola`
+- `status` (opcional): `ativo` ou `anulado`
+
+### GET `/empenhos/:id`
+Retorna um empenho com fontes, itens (quantidade empenhada e saldo) e pedidos.
+
+### POST `/empenhos`
+Registra um empenho. `valorGlobal`, se enviado, deve ser igual à soma das
+fontes, e o valor dos itens (quantidade × valor unitário) não pode passar dele.
+
+**Body:**
+```json
+{
+  "numero": "2024NE000123",
+  "contratoId": "uuid",
+  "tipoUnidade": "escola",
+  "dataEmpenho": "2024-03-01",
+  "valorGlobal": 50000.00,
+  "observacoes": "",
+  "fontes": [
+    { "fichaId": "uuid", "valor": 30000.00 },
+    { "fichaId": "uuid", "valor": 20000.00 }
+  ],
+  "itens": [
+    { "itemContratoId": "uuid", "quantidade": 1200 }
+  ]
+}
+```
+
+### POST `/empenhos/:id/anular`
+Anula um empenho: o saldo restante dos itens volta ao contrato e o valor
+restante volta às fichas, na proporção de cada fonte. Pedidos pendentes
+continuam válidos; o que não for entregue neles volta depois ao contrato e às
+fichas, na confirmação do recibo.
+
+**Body:**
+```json
+{ "motivo": "Empenho registrado com valor incorreto" }
+```
 
 ---
 
@@ -356,6 +466,12 @@ Lista todos os pedidos.
         "nome": "Alimentos Frescos Ltda"
       }
     },
+    "empenho": {
+      "id": "uuid",
+      "numero": "2024NE000123",
+      "tipoUnidade": "escola",
+      "status": "ativo"
+    },
     "_count": {
       "itens": 3
     }
@@ -382,15 +498,23 @@ Retorna estatísticas dos pedidos.
 ### GET `/pedidos-para-recibo`
 Lista pedidos confirmados disponíveis para gerar recibos.
 
+`empenho` é `null` em pedidos anteriores aos empenhos.
+
 ### POST `/pedidos`
-Cria um novo pedido.
+Cria um novo pedido consumindo o saldo de um empenho ativo. O contrato vem do
+empenho, todas as unidades precisam ser do tipo do empenho (escolas ou creches),
+cada item precisa estar no empenho com saldo suficiente, e o `valorTotal` é
+calculado pelo servidor e descontado do saldo em R$ do empenho.
+
+As rotas de planilha (`/pedidos/analisar-planilha`, `/pedidos/alimentar-formulario`
+e `/pedidos/importar`) recebem `empenhoId` no lugar de `contratoId` e recusam
+itens que não estejam no empenho.
 
 **Body:**
 ```json
 {
-  "contratoId": "uuid",
+  "empenhoId": "uuid",
   "dataEntregaPrevista": "2024-07-25T00:00:00.000Z",
-  "valorTotal": 15750.00,
   "itens": [
     {
       "itemContratoId": "uuid",
@@ -439,7 +563,9 @@ Gera um novo recibo para um pedido.
 ```
 
 ### POST `/recibos/confirmacao/:id`
-Confirma o recebimento de um recibo.
+Confirma o recebimento de um recibo pendente (`409` se já confirmado). A
+quantidade não entregue volta ao saldo do empenho do pedido; se o empenho já foi
+anulado, volta ao contrato e às fichas.
 
 **Body:**
 ```json
@@ -510,7 +636,8 @@ Lista o histórico de movimentações de estoque.
 Lista itens de estoque de uma unidade para gerar catálogo de QR Codes.
 
 ### POST `/estoque/movimentacao`
-Registra uma nova movimentação de estoque.
+Registra uma nova movimentação de estoque. Movimentações de estoque não alteram
+saldos de contrato nem de empenho.
 
 **Body:**
 ```json

@@ -26,6 +26,7 @@ async function main() {
   const usuarios = [
     { nome: "Gerência Nutrição (teste)", email: "nutricao@dev.local", categoria: "gerencia_nutricao" },
     { nome: "Gerência Almoxarifado (teste)", email: "almoxarifado@dev.local", categoria: "gerencia_almoxarifado" },
+    { nome: "Financeiro (teste)", email: "financeiro@dev.local", categoria: "financeiro" },
     { nome: "Comissão Recebimento (teste)", email: "comissao@dev.local", categoria: "comissao_recebimento", vincular: true },
     { nome: "Nutricionista Externa (teste)", email: "nutri.externa@dev.local", categoria: "nutricionistas_externas", vincular: true },
   ];

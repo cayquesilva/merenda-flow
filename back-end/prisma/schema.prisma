@@ -19,7 +19,7 @@ model Usuario {
   nome      String
   email     String   @unique
   senha     String
-  categoria String // 'administracao_tecnica', 'gerencia_nutricao', 'comissao_recebimento', 'nutricionistas_externas'
+  categoria String // 'administracao_tecnica', 'gerencia_nutricao', 'comissao_recebimento', 'nutricionistas_externas', 'gerencia_almoxarifado', 'financeiro'
   ativo     Boolean  @default(true)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -129,9 +129,11 @@ model Contrato {
   fornecedorId String     @map("fornecedor_id")
 
   // Relação com Itens do Contrato
-  itens   ItemContrato[]
+  itens    ItemContrato[]
   // Relação com Pedidos
-  pedidos Pedido[]
+  pedidos  Pedido[]
+  // Empenhos que reservam o saldo do contrato para escolas ou creches
+  empenhos Empenho[]
 }
 
 model ItemContrato {
@@ -139,9 +141,12 @@ model ItemContrato {
   nome          String
   valorUnitario Float  @map("valor_unitario")
 
-  // Quantidades separadas por tipo de estoque
-  quantidadeOriginal Float @map("quantidade_original") // Mantido para compatibilidade
-  saldoAtual         Float @map("saldo_atual") // Mantido para compatibilidade
+  // quantidadeOriginal: quantidade total contratada do item.
+  // saldoAtual: saldo a empenhar (o que ainda não foi reservado por empenhos).
+  quantidadeOriginal Float @map("quantidade_original")
+  saldoAtual         Float @map("saldo_atual")
+  // LEGADO: antes dos empenhos o saldo era dividido entre creches e escolas no contrato.
+  // As colunas ficam para preservar o histórico, mas não são mais usadas.
   quantidadeCreche   Float @default(0) @map("quantidade_creche")
   quantidadeEscola   Float @default(0) @map("quantidade_escola")
   saldoCreche        Float @default(0) @map("saldo_creche")
@@ -163,6 +168,8 @@ model ItemContrato {
   estoques    Estoque[]
   // Relação com Percápita
   percapitas  PercapitaItem[]
+  // Quantidades empenhadas deste item
+  itensEmpenho ItemEmpenho[]
 }
 
 model Pedido {
@@ -177,6 +184,10 @@ model Pedido {
   // Relação com Contrato
   contrato   Contrato @relation(fields: [contratoId], references: [id])
   contratoId String   @map("contrato_id")
+
+  // Empenho cujo saldo o pedido consome (nulo em pedidos anteriores aos empenhos)
+  empenho   Empenho? @relation(fields: [empenhoId], references: [id])
+  empenhoId String?  @map("empenho_id")
 
   // Relações
   itens   ItemPedido[]
@@ -252,6 +263,89 @@ model HistoricoAjusteRecibo {
   responsavel String
   observacoes String?
   mudancas    Json // Armazena um JSON com as mudanças feitas nos itens
+}
+
+// ===================================
+// MODELOS FINANCEIROS (FICHAS / EMPENHOS)
+// ===================================
+
+// Ficha financeira do QDD: dotação de uma fonte de recurso para creches ou escolas.
+model FichaFinanceira {
+  id              String   @id @default(uuid())
+  numero          String   @unique
+  descricao       String
+  fonteRecurso    String   @map("fonte_recurso") // 'QSE', 'ORDINARIO' ou 'PNAI'
+  tipoUnidade     String   @map("tipo_unidade") // 'creche' ou 'escola'
+  valorTotal      Float    @map("valor_total")
+  saldoDisponivel Float    @map("saldo_disponivel") // valorTotal menos o que está empenhado
+  ativo           Boolean  @default(true)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  empenhoFontes EmpenhoFonte[]
+
+  @@map("fichas_financeiras")
+}
+
+// Empenho: reserva parte do saldo de um contrato para um único tipo de unidade,
+// pago com o valor de uma ou mais fichas.
+model Empenho {
+  id          String   @id @default(uuid())
+  numero      String   @unique
+  tipoUnidade String   @map("tipo_unidade") // 'creche' ou 'escola'
+  dataEmpenho DateTime @map("data_empenho")
+  valorGlobal Float    @map("valor_global")
+  saldoValor  Float    @map("saldo_valor") // valor ainda não consumido por pedidos
+  status      String   @default("ativo") // 'ativo' ou 'anulado'
+  observacoes String?
+  criadoPorId String?  @map("criado_por_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Anulação
+  anuladoEm      DateTime? @map("anulado_em")
+  anuladoPor     String?   @map("anulado_por")
+  motivoAnulacao String?   @map("motivo_anulacao")
+
+  contrato   Contrato @relation(fields: [contratoId], references: [id])
+  contratoId String   @map("contrato_id")
+
+  fontes  EmpenhoFonte[]
+  itens   ItemEmpenho[]
+  pedidos Pedido[]
+
+  @@index([contratoId, tipoUnidade, status])
+  @@map("empenhos")
+}
+
+// Valor que cada ficha financeira contribui para o empenho.
+model EmpenhoFonte {
+  id             String @id @default(uuid())
+  valor          Float
+  valorDevolvido Float  @default(0) @map("valor_devolvido") // devolvido à ficha na anulação
+
+  empenho   Empenho         @relation(fields: [empenhoId], references: [id])
+  empenhoId String          @map("empenho_id")
+  ficha     FichaFinanceira @relation(fields: [fichaId], references: [id])
+  fichaId   String          @map("ficha_id")
+
+  @@unique([empenhoId, fichaId])
+  @@map("empenho_fontes")
+}
+
+// Quantidade de um item do contrato reservada no empenho.
+model ItemEmpenho {
+  id         String @id @default(uuid())
+  quantidade Float
+  saldo      Float // quantidade ainda não consumida por pedidos
+
+  empenho        Empenho      @relation(fields: [empenhoId], references: [id])
+  empenhoId      String       @map("empenho_id")
+  itemContrato   ItemContrato @relation(fields: [itemContratoId], references: [id])
+  itemContratoId String       @map("item_contrato_id")
+
+  @@unique([empenhoId, itemContratoId])
+  @@map("itens_empenho")
 }
 
 // ===================================
