@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Loader2, Printer, FileText, AlertTriangle, ArrowLeft } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { QRCodeImagem, urlConfirmacaoRecibo } from "@/components/QRCodeImagem";
+import { estilosDaPagina } from "@/lib/impressao";
 import {
   Recibo as BaseRecibo,
   ItemRecibo,
@@ -119,7 +120,7 @@ export default function ImprimirRecibo() {
           <html>
             <head>
               <title>Imprimir Recibo ${recibo?.numero}</title>
-              <script src="https://cdn.tailwindcss.com"></script>
+              ${estilosDaPagina()}
               <style>
                 body {
                   font-family: sans-serif;
