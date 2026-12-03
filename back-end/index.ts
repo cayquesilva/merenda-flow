@@ -4387,23 +4387,14 @@ app.get(
       if (!recibo) {
         return res.status(404).json({ error: "Recibo não encontrado." });
       }
-      // NOVO: LÓGICA DE PERMISSÃO AJUSTADA
-      // Verifica se há um usuário logado e se ele tem restrição de unidades.
-      if (req.user && req.unidadesPermitidas) {
-        // CONDIÇÃO ESPECIAL: Se o usuário for da 'comissao_recebimento',
-        // esta verificação de unidade é ignorada, permitindo o acesso.
-        const isComissaoRecebimento =
-          req.user.categoria === "comissao_recebimento";
-
-        if (
-          !isComissaoRecebimento &&
-          !req.unidadesPermitidas.includes(recibo.unidadeEducacionalId)
-        ) {
-          return res.status(403).json({
-            error:
-              "Acesso negado. Você não tem permissão para visualizar o recibo desta unidade.",
-          });
-        }
+      // Perfis presos a unidades (inclusive a comissão de recebimento) só abrem
+      // recibos das unidades vinculadas. Conferido antes do status, para não revelar
+      // a situação de recibos de outras escolas.
+      if (!podeVerUnidade(req, recibo.unidadeEducacionalId)) {
+        return res.status(403).json({
+          error:
+            "Acesso negado. Você não tem permissão para visualizar o recibo desta unidade.",
+        });
       }
 
       if (!["pendente"].includes(recibo.status)) {
