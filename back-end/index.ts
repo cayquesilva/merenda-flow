@@ -6839,8 +6839,90 @@ app.get(
 
 /// --- ROTA DE DASHBOARD --- ///
 // COMENTÁRIO: Rota para buscar todos os dados do Dashboard
+// Dashboard de quem é preso a unidades (comissão, nutricionistas externas): só os
+// recibos e o estoque das unidades vinculadas; nada de contratos e valores da rede.
+async function dashboardDasUnidades(unidadeIds: string[]) {
+  const daUnidade = { unidadeEducacionalId: { in: unidadeIds } };
+  const trintaDiasAtras = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+  const [unidades, recibosPendentes, recibosConfirmados30d, proximasEntregas, estoques, ultimasMovimentacoes] =
+    await Promise.all([
+      prisma.unidadeEducacional.findMany({
+        where: { id: { in: unidadeIds } },
+        select: { id: true, nome: true, codigo: true },
+        orderBy: { nome: "asc" },
+      }),
+      prisma.recibo.count({ where: { ...daUnidade, status: "pendente" } }),
+      prisma.recibo.count({
+        where: { ...daUnidade, status: { in: ["confirmado", "parcial"] }, createdAt: { gte: trintaDiasAtras } },
+      }),
+      prisma.recibo.findMany({
+        where: { ...daUnidade, status: "pendente" },
+        select: {
+          id: true,
+          numero: true,
+          dataEntrega: true,
+          unidadeEducacional: { select: { nome: true } },
+          pedido: { select: { numero: true } },
+        },
+        orderBy: { dataEntrega: "asc" },
+        take: 5,
+      }),
+      prisma.estoque.findMany({
+        where: daUnidade,
+        select: {
+          id: true,
+          quantidadeAtual: true,
+          quantidadeMinima: true,
+          unidadeEducacional: { select: { nome: true } },
+          itemContrato: { select: { nome: true, unidadeMedida: { select: { sigla: true } } } },
+        },
+      }),
+      prisma.movimentacaoEstoque.findMany({
+        where: { estoque: daUnidade },
+        select: {
+          id: true,
+          tipo: true,
+          quantidade: true,
+          dataMovimentacao: true,
+          estoque: {
+            select: {
+              unidadeEducacional: { select: { nome: true } },
+              itemContrato: { select: { nome: true, unidadeMedida: { select: { sigla: true } } } },
+            },
+          },
+        },
+        orderBy: { dataMovimentacao: "desc" },
+        take: 5,
+      }),
+    ]);
+
+  const abaixoDoMinimo = estoques
+    .filter((e) => e.quantidadeMinima > 0 && e.quantidadeAtual <= e.quantidadeMinima)
+    .sort((a, b) => a.quantidadeAtual / a.quantidadeMinima - b.quantidadeAtual / b.quantidadeMinima);
+
+  return {
+    escopo: "unidade" as const,
+    unidades,
+    metrics: {
+      recibosPendentes,
+      recibosConfirmados30d,
+      itensEmEstoque: estoques.filter((e) => e.quantidadeAtual > 0).length,
+      itensAbaixoDoMinimo: abaixoDoMinimo.length,
+    },
+    proximasEntregas,
+    estoqueBaixo: abaixoDoMinimo.slice(0, 5),
+    ultimasMovimentacoes,
+  };
+}
+
 app.get("/api/dashboard-data", async (req: Request, res: Response) => {
   try {
+    const unidadesPermitidas = (req as AuthenticatedRequest).unidadesPermitidas;
+    if (unidadesPermitidas) {
+      return res.json(await dashboardDasUnidades(unidadesPermitidas));
+    }
+
     // Métricas Principais
     const totalContratos = await prisma.contrato.count();
     const contratosAtivos = await prisma.contrato.count({
@@ -6946,6 +7028,7 @@ app.get("/api/dashboard-data", async (req: Request, res: Response) => {
     });
 
     res.json({
+      escopo: "rede",
       metrics: {
         totalContratos,
         contratosAtivos,
