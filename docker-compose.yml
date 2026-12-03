@@ -23,7 +23,9 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/merenda"
-      FRONTEND_URL: ${FRONTEND_URL}
+      # Obrigatório: endereço do front. Só ele pode chamar a API pelo navegador (CORS)
+      # e é o link gravado nos QR Codes dos recibos.
+      FRONTEND_URL: ${FRONTEND_URL:?defina FRONTEND_URL}
       CHROME_BIN: /usr/bin/chromium-browser
       # Obrigatório: sem ele o back-end não sobe (assina os tokens de login).
       JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET}

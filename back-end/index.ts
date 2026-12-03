@@ -1,5 +1,6 @@
-import express, { Request, Response, NextFunction, RequestHandler } from "express";
+import express, { Request, Response, NextFunction, RequestHandler, ErrorRequestHandler } from "express";
 import cors from "cors";
+import helmet from "helmet";
 import {
   PrismaClient,
   Prisma,
@@ -24,7 +25,8 @@ import {
   devolverSaldoNaoEntregue,
 } from "./financeiro";
 import { registrarOfficeHealth } from "./health";
-import { criarPortaoDeAcesso, criarLimiteLogin } from "./permissoes";
+import { criarPortaoDeAcesso, criarLimiteLogin, rotaPublica } from "./permissoes";
+import { dadosFornecedor, dadosPercapita, ErroValidacao, cnpjValido, normalizarCNPJ } from "./validacao";
 
 dotenv.config();
 
@@ -36,13 +38,43 @@ app.set("trust proxy", 1);
 // Registra rotas do protocolo office-health/1 (manifesto, liveness, deep e versão)
 registrarOfficeHealth({ app, prisma });
 
-app.use(cors());
-// NOVO: Aumenta o limite de tamanho do corpo da requisição para 10MB
-app.use(express.json({ limit: "10mb" }));
+// Cabeçalhos de segurança. A API só devolve JSON e PDF, então a CSP pode ser a
+// mais fechada; o PDF é baixado, não roda script no domínio da API.
+app.disable("x-powered-by");
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+    },
+    crossOriginResourcePolicy: { policy: "same-site" },
+  })
+);
 
-// Configuração do Multer para upload em memória
-const storage = multer.memoryStorage();
-const upload = multer({ storage: storage });
+// Só o front do próprio sistema chama a API pelo navegador. FRONTEND_URL (e
+// CORS_ORIGINS, separadas por vírgula) dizem quais origens; sem Origin (curl,
+// o próprio servidor buscando dados para os PDFs) a requisição segue normal.
+const ORIGENS_PERMITIDAS = [process.env.FRONTEND_URL, ...(process.env.CORS_ORIGINS ?? "").split(",")]
+  .map((o) => (o ?? "").trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+if (ORIGENS_PERMITIDAS.length === 0) {
+  if (process.env.NODE_ENV === "production") {
+    console.error("[CONFIG] FRONTEND_URL ausente: defina o endereço do front (ex.: https://merenda.exemplo.gov.br).");
+    process.exit(1);
+  }
+  ORIGENS_PERMITIDAS.push("http://localhost:8080", "http://127.0.0.1:8080");
+}
+app.use(
+  cors({
+    origin: (origem, responder) =>
+      responder(null, !origem || ORIGENS_PERMITIDAS.includes(origem)),
+  })
+);
+// Planilhas de importação: uma por envio, até 10 MB, lidas em memória.
+const LIMITE_PLANILHA_BYTES = 10 * 1024 * 1024;
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: LIMITE_PLANILHA_BYTES, files: 1, fields: 20 },
+});
 
 // Assina e confere os tokens de login. Sem um segredo próprio, qualquer um que conheça o
 // código consegue forjar um token de administrador; por isso o servidor nem sobe sem ele.
@@ -252,6 +284,21 @@ const optionalAuthenticateToken = async (
 
   return next();
 };
+
+// O corpo JSON só é lido depois do login: sem token, só o login e a marca da tela
+// de login leem corpo, e pequeno. Com login vale até 10 MB, porque fotos e
+// assinaturas da confirmação de recebimento chegam em base64.
+const corpoSemLogin = express.json({ limit: "100kb" });
+const corpoComLogin = express.json({ limit: "10mb" });
+app.use("/api", (req: Request, res: Response, next: NextFunction) => {
+  const caminho = req.baseUrl + req.path;
+  if (req.method === "OPTIONS" || rotaPublica(req.method, caminho)) {
+    return corpoSemLogin(req, res, next);
+  }
+  authenticateToken(req as AuthenticatedRequest, res, (erro?: unknown) =>
+    erro ? next(erro) : corpoComLogin(req, res, next)
+  );
+});
 
 // Toda rota de /api exige login e permissão do perfil (matriz em permissoes.ts),
 // menos o login e a marca da tela de login. Vale também para as rotas registradas
@@ -959,7 +1006,9 @@ app.get("/api/fornecedores/:id", async (req: Request, res: Response) => {
 // COMENTÁRIO: Cria um novo fornecedor.
 app.post("/api/fornecedores", async (req: Request, res: Response) => {
   try {
-    const novoFornecedor = await prisma.fornecedor.create({ data: req.body });
+    const novoFornecedor = await prisma.fornecedor.create({
+      data: dadosFornecedor(req.body) as Prisma.FornecedorCreateInput,
+    });
     res.status(201).json(novoFornecedor);
   } catch (error) {
     // ALTERAÇÃO: Removido ': any'
@@ -971,6 +1020,9 @@ app.post("/api/fornecedores", async (req: Request, res: Response) => {
           .json({ error: `O campo ${error.meta?.target} já está em uso.` });
       }
     }
+    if (error instanceof ErroValidacao) {
+      return res.status(400).json({ error: error.message });
+    }
     console.error("Erro ao criar fornecedor:", error);
     res.status(500).json({ error: "Não foi possível criar o fornecedor." });
   }
@@ -980,9 +1032,11 @@ app.post("/api/fornecedores", async (req: Request, res: Response) => {
 app.put("/api/fornecedores/:id", async (req: Request, res: Response) => {
   const { id } = req.params;
   try {
+    const atual = await prisma.fornecedor.findUnique({ where: { id }, select: { cnpj: true } });
+    if (!atual) return res.status(404).json({ error: "Fornecedor não encontrado." });
     const fornecedorAtualizado = await prisma.fornecedor.update({
       where: { id },
-      data: req.body,
+      data: dadosFornecedor(req.body, { edicao: true, cnpjAtual: atual.cnpj }),
     });
     res.json(fornecedorAtualizado);
   } catch (error) {
@@ -993,6 +1047,9 @@ app.put("/api/fornecedores/:id", async (req: Request, res: Response) => {
           .status(409)
           .json({ error: `O campo ${error.meta?.target} já está em uso.` });
       }
+    }
+    if (error instanceof ErroValidacao) {
+      return res.status(400).json({ error: error.message });
     }
     console.error("Erro ao atualizar fornecedor:", error);
     res.status(500).json({ error: "Não foi possível atualizar o fornecedor." });
@@ -1087,16 +1144,30 @@ app.post('/api/contratos/importar-dados', authenticateToken, upload.single('file
 
     if (rows.length === 0) return res.status(400).json({ error: 'Planilha vazia.' });
 
+    // CNPJ inválido barra a importação inteira, apontando as linhas.
+    const linhasCnpjInvalido = rows
+      .map((row, i) => ({ r: row as any, linha: i + 2 }))
+      .filter(({ r }) => r.ContratoNumero && r.FornecedorCNPJ && !cnpjValido(r.FornecedorCNPJ))
+      .map(({ linha }) => linha);
+    if (linhasCnpjInvalido.length > 0) {
+      return res.status(400).json({
+        error: `CNPJ inválido na(s) linha(s) ${linhasCnpjInvalido.slice(0, 10).join(', ')}${linhasCnpjInvalido.length > 10 ? '…' : ''}.`,
+      });
+    }
+
     await prisma.$transaction(async (tx) => {
       for (const row of rows) {
         const r = row as any;
         if (!r.ContratoNumero || !r.FornecedorCNPJ) continue;
 
-        // 1. Upsert Fornecedor
-        let fornecedor = await tx.fornecedor.findUnique({ where: { cnpj: String(r.FornecedorCNPJ) } });
+        // 1. Upsert Fornecedor (cadastros antigos podem ter o CNPJ com pontuação)
+        const cnpj = normalizarCNPJ(r.FornecedorCNPJ);
+        let fornecedor = await tx.fornecedor.findFirst({
+          where: { cnpj: { in: [cnpj, String(r.FornecedorCNPJ)] } },
+        });
         if (fornecedor) {
           fornecedor = await tx.fornecedor.update({
-            where: { cnpj: String(r.FornecedorCNPJ) },
+            where: { id: fornecedor.id },
             data: {
               nome: r.FornecedorNome || fornecedor.nome,
               email: r.FornecedorEmail || fornecedor.email,
@@ -1107,7 +1178,7 @@ app.post('/api/contratos/importar-dados', authenticateToken, upload.single('file
         } else {
           fornecedor = await tx.fornecedor.create({
             data: {
-              cnpj: String(r.FornecedorCNPJ),
+              cnpj,
               nome: r.FornecedorNome || `Fornecedor ${r.FornecedorCNPJ}`,
               email: r.FornecedorEmail || '',
               telefone: r.FornecedorTelefone || '',
@@ -4313,9 +4384,9 @@ app.post("/api/recibos", async (req: Request, res: Response) => {
           process.env.FRONTEND_URL || "http://localhost:8080"
         }/confirmacao-recebimento/${reciboCriado.id}`;
 
-        const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
-          urlConfirmacao
-        )}`;
+        // O campo guarda o link que o QR abre; o front desenha a imagem
+        // (antes era um link do api.qrserver.com, serviço de terceiros).
+        const qrCodeUrl = urlConfirmacao;
 
         // 3.3 Atualizar recibo com o QR Code
         const reciboAtualizado = await tx.recibo.update({
@@ -5123,9 +5194,8 @@ app.post("/api/recibos/ajuste/:id", async (req: Request, res: Response) => {
       const urlConfirmacao = `${
         process.env.FRONTEND_URL || "http://localhost:8080"
       }/confirmacao-recebimento/${novoRecibo.id}`;
-      const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
-        urlConfirmacao
-      )}`;
+      // O campo guarda o link que o QR abre; o front desenha a imagem.
+      const qrCodeUrl = urlConfirmacao;
 
       const reciboFinal = await tx.recibo.update({
         where: { id: novoRecibo.id },
@@ -6574,7 +6644,7 @@ app.get("/api/percapita", async (req: Request, res: Response) => {
 app.post("/api/percapita", async (req: Request, res: Response) => {
   try {
     const novaPercapita = await prisma.percapitaItem.create({
-      data: req.body,
+      data: dadosPercapita(req.body) as Prisma.PercapitaItemUncheckedCreateInput,
     });
     res.status(201).json(novaPercapita);
   } catch (error) {
@@ -6582,6 +6652,12 @@ app.post("/api/percapita", async (req: Request, res: Response) => {
       if (error.code === "P2002") {
         return res.status(409).json({ error: "Esta per cápita já existe." });
       }
+    }
+    if (error instanceof ErroValidacao) {
+      return res.status(400).json({ error: error.message });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+      return res.status(400).json({ error: "Item do contrato ou tipo de estudante não encontrado." });
     }
     console.error("Erro ao criar per cápita:", error);
     res.status(500).json({ error: "Não foi possível criar a per cápita." });
@@ -6594,7 +6670,7 @@ app.put("/api/percapita/:id", async (req: Request, res: Response) => {
   try {
     const percapitaAtualizada = await prisma.percapitaItem.update({
       where: { id },
-      data: req.body,
+      data: dadosPercapita(req.body, { edicao: true }),
     });
     res.json(percapitaAtualizada);
   } catch (error) {
@@ -6602,6 +6678,12 @@ app.put("/api/percapita/:id", async (req: Request, res: Response) => {
       if (error.code === "P2002") {
         return res.status(409).json({ error: "Esta per cápita já existe." });
       }
+    }
+    if (error instanceof ErroValidacao) {
+      return res.status(400).json({ error: error.message });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+      return res.status(404).json({ error: "Per cápita não encontrada." });
     }
     console.error("Erro ao atualizar per cápita:", error);
     res.status(500).json({ error: "Não foi possível atualizar a per cápita." });
@@ -8265,6 +8347,24 @@ registrarAuditoria({
   authenticateToken: authenticateToken as unknown as RequestHandler,
   requireAdmin: requireAdmin as unknown as RequestHandler,
 });
+
+// Erros que escapam das rotas: corpo grande demais, JSON malformado e upload
+// acima do limite viram resposta JSON curta, sem detalhes internos.
+const tratarErro: ErrorRequestHandler = (erro, req, res, next) => {
+  if (res.headersSent) return next(erro);
+  if (erro?.type === "entity.too.large" || erro?.code === "LIMIT_FILE_SIZE") {
+    return res.status(413).json({ error: "O arquivo ou os dados enviados passam do tamanho permitido." });
+  }
+  if (erro instanceof multer.MulterError) {
+    return res.status(400).json({ error: "Envie um único arquivo por vez." });
+  }
+  if (erro?.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Dados enviados em formato inválido." });
+  }
+  console.error("Erro não tratado:", erro);
+  return res.status(500).json({ error: "Erro interno do servidor." });
+};
+app.use(tratarErro);
 
 const server = app.listen(3001, () =>
   console.log(

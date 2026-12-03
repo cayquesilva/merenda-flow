@@ -46,6 +46,7 @@ import {
 import React, { useEffect, useState, useCallback } from "react";
 import { AjustarRecebimentoDialog } from "@/components/recibos/AjustarRecebimentoDialog";
 import { useAuth } from "@/contexts/AuthContext";
+import { QRCodeImagem, gerarQRCode, urlConfirmacaoRecibo } from "@/components/QRCodeImagem";
 import {
   Tooltip,
   TooltipContent,
@@ -199,13 +200,18 @@ export function ReciboDetailDialog({ reciboId }: ReciboDetailDialogProps) {
     );
   };
 
-  const abrirQRCode = () => {
-    if (recibo?.qrcode) {
-      const qrWindow = window.open();
-      qrWindow?.document.write(
-        `<body style="margin:0; display:flex; justify-content:center; align-items:center; background-color:#f0f0f0;"><img src="${recibo.qrcode}" alt="QR Code do Recibo ${recibo.numero}"></body>`
-      );
-    }
+  const abrirQRCode = async () => {
+    if (!recibo?.id) return;
+    // A janela abre antes de gerar a imagem para o navegador não tratá-la como pop-up.
+    const qrWindow = window.open();
+    if (!qrWindow) return;
+    const img = qrWindow.document.createElement("img");
+    img.src = await gerarQRCode(urlConfirmacaoRecibo(recibo.id), 300);
+    img.alt = `QR Code do Recibo ${recibo.numero}`;
+    const body = qrWindow.document.body;
+    body.style.cssText =
+      "margin:0; min-height:100vh; display:flex; justify-content:center; align-items:center; background-color:#f0f0f0;";
+    body.appendChild(img);
   };
   const abrirConfirmacao = () => {
     if (recibo?.id)
@@ -398,8 +404,8 @@ export function ReciboDetailDialog({ reciboId }: ReciboDetailDialogProps) {
                   </CardHeader>
                   <CardContent className="py-2 px-3.5 flex items-center gap-3">
                     <div className="p-1.5 bg-white rounded border shrink-0">
-                      <img
-                        src={recibo.qrcode}
+                      <QRCodeImagem
+                        valor={urlConfirmacaoRecibo(recibo.id)}
                         alt="QR Code"
                         className="w-16 h-16"
                       />

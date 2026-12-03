@@ -12,6 +12,7 @@ import { Loader2, Printer, QrCode, Building2, Package } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { UnidadeEducacional } from "@/types"; // Importar UnidadeEducacional
 import { Combobox } from "@/components/ui/combobox";
+import { QRCodeImagem } from "@/components/QRCodeImagem";
 
 // Interface para um item de estoque no catálogo de QR Codes
 interface EstoqueItemCatalogo {
@@ -192,10 +193,9 @@ export default function QRCodeCatalog() {
                     ({item.itemContrato.unidadeMedida.sigla})
                   </p>
                   <div className="p-2 bg-white rounded-lg border border-border/80 shadow-sm">
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(
-                        `${window.location.origin}/saida-estoque-qrcode/${item.id}`
-                      )}`}
+                    <QRCodeImagem
+                      valor={`${window.location.origin}/saida-estoque-qrcode/${item.id}`}
+                      tamanho={150}
                       alt={`QR Code para ${item.itemContrato.nome}`}
                       className="w-36 h-36 rounded-sm"
                     />

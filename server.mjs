@@ -27,7 +27,42 @@ const MIME_TYPES = {
   '.webp': 'image/webp',
 };
 
+// Cabeçalhos de segurança de todas as respostas. A CSP só deixa a página
+// falar com ela mesma e com a API; fotos, assinaturas, logo e QR Codes vêm
+// como data:, e o áudio do assistente como blob:.
+const origemDaApi = (() => {
+  try {
+    return new URL(process.env.VITE_API_URL || 'https://api.merenda.portaleducampina.com.br').origin;
+  } catch {
+    return '';
+  }
+})();
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  `connect-src 'self' ${origemDaApi}`.trim(),
+  "media-src 'self' data: blob:",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+const CABECALHOS_SEGURANCA = {
+  'Content-Security-Policy': CSP,
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  // Câmera para as fotos do recebimento e microfone para o assistente de voz.
+  'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=(), payment=()',
+};
+
 const server = http.createServer((req, res) => {
+  for (const [nome, valor] of Object.entries(CABECALHOS_SEGURANCA)) res.setHeader(nome, valor);
   const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
 
   // 1. Protocolo office-health/1: Manifesto
