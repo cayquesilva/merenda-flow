@@ -1,5 +1,6 @@
 import express, { Request, Response, NextFunction, RequestHandler } from "express";
 import cors from "cors";
+import helmet from "helmet";
 import {
   PrismaClient,
   Prisma,
@@ -36,7 +37,37 @@ app.set("trust proxy", 1);
 // Registra rotas do protocolo office-health/1 (manifesto, liveness, deep e versão)
 registrarOfficeHealth({ app, prisma });
 
-app.use(cors());
+// Cabeçalhos de segurança. A API só devolve JSON e PDF, então a CSP pode ser a
+// mais fechada; o PDF é baixado, não roda script no domínio da API.
+app.disable("x-powered-by");
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+    },
+    crossOriginResourcePolicy: { policy: "same-site" },
+  })
+);
+
+// Só o front do próprio sistema chama a API pelo navegador. FRONTEND_URL (e
+// CORS_ORIGINS, separadas por vírgula) dizem quais origens; sem Origin (curl,
+// o próprio servidor buscando dados para os PDFs) a requisição segue normal.
+const ORIGENS_PERMITIDAS = [process.env.FRONTEND_URL, ...(process.env.CORS_ORIGINS ?? "").split(",")]
+  .map((o) => (o ?? "").trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+if (ORIGENS_PERMITIDAS.length === 0) {
+  if (process.env.NODE_ENV === "production") {
+    console.error("[CONFIG] FRONTEND_URL ausente: defina o endereço do front (ex.: https://merenda.exemplo.gov.br).");
+    process.exit(1);
+  }
+  ORIGENS_PERMITIDAS.push("http://localhost:8080", "http://127.0.0.1:8080");
+}
+app.use(
+  cors({
+    origin: (origem, responder) =>
+      responder(null, !origem || ORIGENS_PERMITIDAS.includes(origem)),
+  })
+);
 // NOVO: Aumenta o limite de tamanho do corpo da requisição para 10MB
 app.use(express.json({ limit: "10mb" }));
 
