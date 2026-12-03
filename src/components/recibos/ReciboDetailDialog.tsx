@@ -149,6 +149,8 @@ export function ReciboDetailDialog({ reciboId }: ReciboDetailDialogProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [isAjusteModalOpen, setIsAjusteModalOpen] = useState(false);
   const { user, hasPermission } = useAuth();
+  // Comissão e nutrição interna confirmam só recibos das unidades vinculadas (o servidor confere).
+  const podeConfirmar = hasPermission("confirmacao_recebimento", "create");
 
   const fetchReciboDetails = useCallback(async (idToFetch: string) => {
     if (!idToFetch) return;
@@ -417,7 +419,7 @@ export function ReciboDetailDialog({ reciboId }: ReciboDetailDialogProps) {
                           <TooltipTrigger asChild>
                             <span
                               className={
-                                !hasPermission("recibos", "update")
+                                !podeConfirmar
                                   ? "cursor-not-allowed w-full"
                                   : "w-full"
                               }
@@ -426,7 +428,7 @@ export function ReciboDetailDialog({ reciboId }: ReciboDetailDialogProps) {
                                 onClick={abrirConfirmacao}
                                 size="sm"
                                 className="h-7 text-xs w-full"
-                                disabled={!hasPermission("recibos", "update")}
+                                disabled={!podeConfirmar}
                               >
                                 <Calendar className="h-3 w-3 mr-1" />
                                 Confirmar
@@ -534,7 +536,8 @@ export function ReciboDetailDialog({ reciboId }: ReciboDetailDialogProps) {
               <Printer className="h-4 w-4 mr-2" />
               Imprimir
             </Button>
-            {["parcial"].includes(recibo?.status || "") &&
+            {hasPermission("confirmacao_relatorio", "update") &&
+              ["parcial"].includes(recibo?.status || "") &&
               recibo.itens.some(
                 (item) =>
                   !item.conforme &&

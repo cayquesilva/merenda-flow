@@ -8,8 +8,13 @@ import { RelatorioConformidade } from "@/components/relatorios/RelatorioConformi
 import { RelatorioGastosFornecedor } from "@/components/relatorios/RelatorioGastosFornecedor";
 import { RelatorioEstoque } from "@/components/relatorios/RelatorioEstoque";
 import RelatorioMovimentacaoResponsavel from "@/components/relatorios/RelatorioMovimentacaoResponsavel";
+import { useAuth } from "@/contexts/AuthContext";
 
 export default function Relatorios() {
+  const { canAccessModule } = useAuth();
+  // Relatórios da rede toda ficam fora dos perfis presos a unidades.
+  const gerais = canAccessModule("relatorios_gerais");
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col items-start gap-3 md:flex-row md:items-center md:justify-between">
@@ -21,8 +26,10 @@ export default function Relatorios() {
         </div>
       </div>
 
-      <Tabs defaultValue="consolidado" className="space-y-4">
-        <TabsList>
+      <Tabs defaultValue={gerais ? "consolidado" : "estoque"} className="space-y-4">
+        <TabsList className="h-auto flex-wrap">
+          {gerais && (
+          <>
           <TabsTrigger value="consolidado">
             <BarChart3 className="mr-2 h-4 w-4" />
             Consolidado de Pedidos
@@ -39,6 +46,8 @@ export default function Relatorios() {
             <FileText className="mr-2 h-4 w-4" />
             Gastos por Fornecedor
           </TabsTrigger>
+          </>
+          )}
           <TabsTrigger value="estoque">
             <BarChart3 className="mr-2 h-4 w-4" />
             Relatório de Estoque
@@ -49,21 +58,25 @@ export default function Relatorios() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="consolidado">
-          <RelatorioConsolidadoPedidos />
-        </TabsContent>
+        {gerais && (
+          <>
+            <TabsContent value="consolidado">
+              <RelatorioConsolidadoPedidos />
+            </TabsContent>
 
-        <TabsContent value="entregas">
-          <RelatorioEntregas />
-        </TabsContent>
+            <TabsContent value="entregas">
+              <RelatorioEntregas />
+            </TabsContent>
 
-        <TabsContent value="conformidade">
-          <RelatorioConformidade />
-        </TabsContent>
+            <TabsContent value="conformidade">
+              <RelatorioConformidade />
+            </TabsContent>
 
-        <TabsContent value="gastos">
-          <RelatorioGastosFornecedor />
-        </TabsContent>
+            <TabsContent value="gastos">
+              <RelatorioGastosFornecedor />
+            </TabsContent>
+          </>
+        )}
 
         <TabsContent value="estoque">
           <RelatorioEstoque />

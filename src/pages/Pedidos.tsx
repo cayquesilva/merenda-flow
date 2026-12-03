@@ -7,6 +7,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/contexts/AuthContext";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
@@ -67,6 +68,8 @@ function useDebounce(value: string, delay: number) {
 }
 
 export default function Pedidos() {
+  const { hasPermission } = useAuth();
+  const podeCriar = hasPermission("pedidos", "create");
   const [busca, setBusca] = useState("");
   const debouncedBusca = useDebounce(busca, 300);
   const [statusFilter, setStatusFilter] = useState<string>("todos");
@@ -216,15 +219,19 @@ export default function Pedidos() {
             )}
             Exportar Planilha
           </Button>
-          <ImportPedidoDialog
-            onSuccess={handleSuccess}
-            onOpenInForm={(dados) => setDadosImportadosFormulario(dados)}
-          />
-          <NovoPedidoDialog
-            onSuccess={handleSuccess}
-            dadosImportados={dadosImportadosFormulario}
-            onClearDadosImportados={() => setDadosImportadosFormulario(null)}
-          />
+          {podeCriar && (
+            <>
+              <ImportPedidoDialog
+                onSuccess={handleSuccess}
+                onOpenInForm={(dados) => setDadosImportadosFormulario(dados)}
+              />
+              <NovoPedidoDialog
+                onSuccess={handleSuccess}
+                dadosImportados={dadosImportadosFormulario}
+                onClearDadosImportados={() => setDadosImportadosFormulario(null)}
+              />
+            </>
+          )}
         </div>
       </div>
 

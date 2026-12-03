@@ -260,7 +260,7 @@ function AppContent() {
         <Route
           path="/catalogo-qrcode"
           element={
-            <ProtectedRoute module="estoque">
+            <ProtectedRoute module="catalogo_qrcode">
               <QRCodeCatalog />
             </ProtectedRoute>
           }
@@ -268,7 +268,7 @@ function AppContent() {
         <Route
           path="/relatorios/movimentacao-responsavel"
           element={
-            <ProtectedRoute module="estoque">
+            <ProtectedRoute module="relatorios">
               <RelatorioMovimentacaoResponsavel />
             </ProtectedRoute>
           }

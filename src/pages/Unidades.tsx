@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/contexts/AuthContext";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -61,6 +62,9 @@ function useDebounce(value: string, delay: number) {
 }
 
 export default function Unidades() {
+  const { hasPermission } = useAuth();
+  const podeCriar = hasPermission("unidades", "create");
+  const podeEditar = hasPermission("unidades", "update");
   const [searchTerm, setSearchTerm] = useState("");
   const debouncedSearchTerm = useDebounce(searchTerm, 300);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -140,8 +144,8 @@ export default function Unidades() {
           }}>
             Exportar Planilha
           </Button>
-          <ImportDialog onSuccess={handleSuccess} />
-          <UnidadeDialog onSuccess={handleSuccess} />
+          {podeCriar && <ImportDialog onSuccess={handleSuccess} />}
+          {podeCriar && <UnidadeDialog onSuccess={handleSuccess} />}
         </div>
       </div>
 
@@ -237,10 +241,12 @@ export default function Unidades() {
                     <TableCell>
                       <div className="flex items-center space-x-2">
                         <UnidadeDetailDialog unidade={unidade} />
-                        <UnidadeDialog
-                          unidade={unidade}
-                          onSuccess={handleSuccess}
-                        />
+                        {podeEditar && (
+                          <UnidadeDialog
+                            unidade={unidade}
+                            onSuccess={handleSuccess}
+                          />
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
