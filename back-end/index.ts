@@ -1,4 +1,4 @@
-import express, { Request, Response, NextFunction, RequestHandler } from "express";
+import express, { Request, Response, NextFunction, RequestHandler, ErrorRequestHandler } from "express";
 import cors from "cors";
 import helmet from "helmet";
 import {
@@ -25,7 +25,7 @@ import {
   devolverSaldoNaoEntregue,
 } from "./financeiro";
 import { registrarOfficeHealth } from "./health";
-import { criarPortaoDeAcesso, criarLimiteLogin } from "./permissoes";
+import { criarPortaoDeAcesso, criarLimiteLogin, rotaPublica } from "./permissoes";
 
 dotenv.config();
 
@@ -68,12 +68,12 @@ app.use(
       responder(null, !origem || ORIGENS_PERMITIDAS.includes(origem)),
   })
 );
-// NOVO: Aumenta o limite de tamanho do corpo da requisição para 10MB
-app.use(express.json({ limit: "10mb" }));
-
-// Configuração do Multer para upload em memória
-const storage = multer.memoryStorage();
-const upload = multer({ storage: storage });
+// Planilhas de importação: uma por envio, até 10 MB, lidas em memória.
+const LIMITE_PLANILHA_BYTES = 10 * 1024 * 1024;
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: LIMITE_PLANILHA_BYTES, files: 1, fields: 20 },
+});
 
 // Assina e confere os tokens de login. Sem um segredo próprio, qualquer um que conheça o
 // código consegue forjar um token de administrador; por isso o servidor nem sobe sem ele.
@@ -283,6 +283,21 @@ const optionalAuthenticateToken = async (
 
   return next();
 };
+
+// O corpo JSON só é lido depois do login: sem token, só o login e a marca da tela
+// de login leem corpo, e pequeno. Com login vale até 10 MB, porque fotos e
+// assinaturas da confirmação de recebimento chegam em base64.
+const corpoSemLogin = express.json({ limit: "100kb" });
+const corpoComLogin = express.json({ limit: "10mb" });
+app.use("/api", (req: Request, res: Response, next: NextFunction) => {
+  const caminho = req.baseUrl + req.path;
+  if (req.method === "OPTIONS" || rotaPublica(req.method, caminho)) {
+    return corpoSemLogin(req, res, next);
+  }
+  authenticateToken(req as AuthenticatedRequest, res, (erro?: unknown) =>
+    erro ? next(erro) : corpoComLogin(req, res, next)
+  );
+});
 
 // Toda rota de /api exige login e permissão do perfil (matriz em permissoes.ts),
 // menos o login e a marca da tela de login. Vale também para as rotas registradas
@@ -8296,6 +8311,24 @@ registrarAuditoria({
   authenticateToken: authenticateToken as unknown as RequestHandler,
   requireAdmin: requireAdmin as unknown as RequestHandler,
 });
+
+// Erros que escapam das rotas: corpo grande demais, JSON malformado e upload
+// acima do limite viram resposta JSON curta, sem detalhes internos.
+const tratarErro: ErrorRequestHandler = (erro, req, res, next) => {
+  if (res.headersSent) return next(erro);
+  if (erro?.type === "entity.too.large" || erro?.code === "LIMIT_FILE_SIZE") {
+    return res.status(413).json({ error: "O arquivo ou os dados enviados passam do tamanho permitido." });
+  }
+  if (erro instanceof multer.MulterError) {
+    return res.status(400).json({ error: "Envie um único arquivo por vez." });
+  }
+  if (erro?.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Dados enviados em formato inválido." });
+  }
+  console.error("Erro não tratado:", erro);
+  return res.status(500).json({ error: "Erro interno do servidor." });
+};
+app.use(tratarErro);
 
 const server = app.listen(3001, () =>
   console.log(
