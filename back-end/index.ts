@@ -144,6 +144,17 @@ const requireCategoria =
 
 const requireAdmin = requireCategoria(CATEGORIA_ADMIN);
 
+// Perfis presos a unidades (comissão, nutricionistas externas) só enxergam as unidades
+// vinculadas ao usuário; os demais, todas.
+const filtroUnidadesDoUsuario = (req: Request) => {
+  const permitidas = (req as AuthenticatedRequest).unidadesPermitidas;
+  return permitidas ? { id: { in: permitidas } } : {};
+};
+const podeVerUnidade = (req: Request, unidadeId: string) => {
+  const permitidas = (req as AuthenticatedRequest).unidadesPermitidas;
+  return !permitidas || permitidas.includes(unidadeId);
+};
+
 // ALTERAÇÃO: O middleware de autenticação agora busca as unidades vinculadas ao usuário, se aplicável.
 const authenticateToken = async (
   req: AuthenticatedRequest,
@@ -2338,7 +2349,7 @@ app.get("/api/contratos-ativos", async (req: Request, res: Response) => {
 app.get("/api/unidades-ativas", async (req: Request, res: Response) => {
   try {
     const unidades = await prisma.unidadeEducacional.findMany({
-      where: { ativo: true },
+      where: { ativo: true, ...filtroUnidadesDoUsuario(req) },
       select: { id: true, nome: true, codigo: true },
       orderBy: { nome: "asc" },
     });
@@ -4157,6 +4168,9 @@ app.get("/api/recibos/:id", async (req: Request, res: Response) => {
     if (!reciboSolicitado) {
       return res.status(404).json({ error: "Recibo não encontrado." });
     }
+    if (!podeVerUnidade(req, reciboSolicitado.unidadeEducacionalId)) {
+      return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
+    }
 
     // ==================================================================
     // ATUALIZAÇÃO CRÍTICA: Loop corrigido para evitar erro de tipo
@@ -4446,6 +4460,23 @@ app.post(
         if (!recibo) {
           throw new ErroNegocio("Recibo não encontrado.", 404);
         }
+        // Administração confirma qualquer recibo; comissão de recebimento e nutrição
+        // interna, só os das unidades vinculadas ao usuário.
+        const categoriaUsuario = (req as AuthenticatedRequest).user?.categoria;
+        if (categoriaUsuario !== CATEGORIA_ADMIN) {
+          const vinculo = await tx.usuario.count({
+            where: {
+              id: (req as AuthenticatedRequest).userId,
+              unidadesEducacionais: { some: { id: recibo.unidadeEducacionalId } },
+            },
+          });
+          if (!vinculo) {
+            throw new ErroNegocio(
+              "Você só pode confirmar recibos das unidades vinculadas ao seu usuário.",
+              403
+            );
+          }
+        }
         // Mesma regra da tela: só recibos pendentes são confirmados. Confirmar de
         // novo duplicaria a entrada no estoque e a devolução de saldo ao empenho.
         if (recibo.status !== "pendente") {
@@ -4712,6 +4743,9 @@ app.get("/api/recibos/imprimir/:id", async (req: Request, res: Response) => {
       },
     });
 
+    if (recibo && !podeVerUnidade(req, recibo.unidadeEducacionalId)) {
+      return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
+    }
     if (!recibo) {
       return res
         .status(404)
@@ -4739,7 +4773,16 @@ app.get(
         : undefined;
     try {
       const recibosDoPedido = await prisma.recibo.findMany({
-        where: { pedidoId, ...(unidadeEducacionalId && { unidadeEducacionalId }) },
+        where: {
+          pedidoId,
+          AND: [
+            unidadeEducacionalId ? { unidadeEducacionalId } : {},
+            // Perfis presos a unidades recebem só os recibos das suas unidades.
+            (req as AuthenticatedRequest).unidadesPermitidas
+              ? { unidadeEducacionalId: { in: (req as AuthenticatedRequest).unidadesPermitidas } }
+              : {},
+          ],
+        },
         include: {
           pedido: {
             include: {
@@ -5115,6 +5158,9 @@ app.get(
   async (req: Request, res: Response) => {
     const { unidadeId } = req.params;
     const { q } = req.query;
+    if (!podeVerUnidade(req, unidadeId)) {
+      return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
+    }
 
     try {
       const estoque = await prisma.estoque.findMany({
@@ -5322,8 +5368,9 @@ app.post(
           req.unidadesPermitidas &&
           !req.unidadesPermitidas.includes(estoqueOrigem.unidadeEducacionalId)
         ) {
-          throw new Error(
-            "Usuário não tem permissão para acessar o estoque desta unidade."
+          throw new ErroNegocio(
+            "Usuário não tem permissão para acessar o estoque desta unidade.",
+            403
           );
         }
 
@@ -5334,6 +5381,17 @@ app.post(
           | "ajuste"
           | "remanejamento"
           | "descarte";
+
+        // Quantidade negativa invertia o sentido: uma "saída" de -50 somava 50 ao estoque.
+        if (!["entrada", "saida", "ajuste", "remanejamento", "descarte"].includes(tipoMovimentacao)) {
+          throw new ErroNegocio("Tipo de movimentação inválido.");
+        }
+        if (!Number.isFinite(quantidadeNum) || quantidadeNum < 0 || (tipoMovimentacao !== "ajuste" && quantidadeNum === 0)) {
+          throw new ErroNegocio("Informe uma quantidade maior que zero.");
+        }
+        if (tipoMovimentacao === "remanejamento" && unidadeDestinoId === estoqueOrigem.unidadeEducacionalId) {
+          throw new ErroNegocio("A unidade de destino deve ser diferente da de origem.");
+        }
 
         // 2. Validações gerais
         if (
@@ -5508,6 +5566,9 @@ app.post(
         data: result,
       });
     } catch (error) {
+      if (error instanceof ErroNegocio) {
+        return res.status(error.status).json({ error: error.message });
+      }
       console.error("Erro ao registrar movimentação:", error);
       const errorMessage =
         error instanceof Error ? error.message : "Erro desconhecido";
@@ -5522,12 +5583,24 @@ app.put(
   async (req: Request, res: Response) => {
     const { id } = req.params;
     const { quantidadeMinima } = req.body;
+    const minima = Number(quantidadeMinima);
+    if (!Number.isFinite(minima) || minima < 0) {
+      return res.status(400).json({ error: "Quantidade mínima inválida." });
+    }
 
     try {
+      const atual = await prisma.estoque.findUnique({
+        where: { id },
+        select: { unidadeEducacionalId: true },
+      });
+      if (!atual) return res.status(404).json({ error: "Item de estoque não encontrado." });
+      if (!podeVerUnidade(req, atual.unidadeEducacionalId)) {
+        return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
+      }
       const estoque = await prisma.estoque.update({
         where: { id },
         data: {
-          quantidadeMinima: Number(quantidadeMinima),
+          quantidadeMinima: minima,
           ultimaAtualizacao: new Date(),
         },
         include: {
@@ -5557,8 +5630,18 @@ app.post(
     const motivo = "Consumo diário (QR Code)";
     const responsavel = "Merendeira (QR Code)";
 
-    if (isNaN(quantidadeSaida) || quantidadeSaida <= 0) {
+    if (!Number.isFinite(quantidadeSaida) || quantidadeSaida <= 0) {
       return res.status(400).json({ error: "Quantidade de saída inválida." });
+    }
+    // O QR code leva o id do estoque: sem esta checagem, qualquer perfil por unidade
+    // daria saída no estoque de outra escola.
+    const alvo = await prisma.estoque.findUnique({
+      where: { id: estoqueId },
+      select: { unidadeEducacionalId: true },
+    });
+    if (!alvo) return res.status(404).json({ error: "Item de estoque não encontrado." });
+    if (!podeVerUnidade(req, alvo.unidadeEducacionalId)) {
+      return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
     }
 
     try {
@@ -5632,6 +5715,9 @@ app.get(
   "/api/estoque/catalogo-qrcode/:unidadeId",
   async (req: Request, res: Response) => {
     const { unidadeId } = req.params;
+    if (!podeVerUnidade(req, unidadeId)) {
+      return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
+    }
     try {
       const itensEstoque = await prisma.estoque.findMany({
         where: {
@@ -6676,7 +6762,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const unidades = await prisma.unidadeEducacional.findMany({
-        where: { ativo: true },
+        where: { ativo: true, ...filtroUnidadesDoUsuario(req) },
         select: {
           id: true,
           nome: true,
@@ -6718,7 +6804,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const unidades = await prisma.unidadeEducacional.findMany({
-        where: { ativo: true },
+        where: { ativo: true, ...filtroUnidadesDoUsuario(req) },
         select: {
           id: true,
           nome: true,
