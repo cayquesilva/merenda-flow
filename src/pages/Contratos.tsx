@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/contexts/AuthContext";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -63,6 +64,9 @@ function useDebounce(value: string, delay: number) {
 }
 
 export default function Contratos() {
+  const { hasPermission } = useAuth();
+  const podeCriar = hasPermission("contratos", "create");
+  const podeEditar = hasPermission("contratos", "update");
   // COMENTÁRIO: Estados para controlar a UI, como o termo de busca e a atualização da lista.
   const [searchTerm, setSearchTerm] = useState("");
   const debouncedSearchTerm = useDebounce(searchTerm, 300);
@@ -229,9 +233,9 @@ export default function Contratos() {
           }}>
             Exportar Planilha
           </Button>
-          <ImportXlsxDialog onSuccess={handleSuccess} />
+          {podeCriar && <ImportXlsxDialog onSuccess={handleSuccess} />}
           {/* ContratoDialog para CRIAÇÃO (sem a prop 'contrato') */}
-          <ContratoDialog onSuccess={handleSuccess} />
+          {podeCriar && <ContratoDialog onSuccess={handleSuccess} />}
         </div>
       </div>
 
@@ -334,14 +338,16 @@ export default function Contratos() {
                           Ver
                         </Button>
                         {/* Botão para abrir o diálogo de edição */}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleOpenEditDialog(contrato.id)} // Chama a nova função
-                        >
-                          <Edit className="h-3 w-3" /> {/* Ícone de edição */}
-                          Editar
-                        </Button>
+                        {podeEditar && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleOpenEditDialog(contrato.id)}
+                          >
+                            <Edit className="h-3 w-3" />
+                            Editar
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>

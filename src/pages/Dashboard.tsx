@@ -24,6 +24,10 @@ import {
 // Importando as interfaces dos seus tipos para tipagem precisa
 import { Contrato, Fornecedor, ItemContrato, UnidadeMedida } from "@/types";
 import { Button } from "@/components/ui/button";
+import {
+  DashboardUnidade,
+  DashboardUnidadeData,
+} from "@/components/dashboard/DashboardUnidade";
 
 // Definindo as interfaces para os dados que vêm do backend
 interface DashboardMetrics {
@@ -55,6 +59,7 @@ interface ContratoRecente extends Omit<Contrato, "fornecedor"> {
 }
 
 interface DashboardData {
+  escopo?: "rede";
   metrics: DashboardMetrics;
   alerts: {
     itensComSaldoBaixo: ItemComSaldoBaixo[];
@@ -64,9 +69,10 @@ interface DashboardData {
 }
 
 export default function Dashboard() {
-  const [dashboardData, setDashboardData] = useState<DashboardData | null>(
-    null
-  );
+  // Perfis presos a unidades recebem outro formato (escopo "unidade").
+  const [dashboardData, setDashboardData] = useState<
+    DashboardData | DashboardUnidadeData | null
+  >(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -86,7 +92,7 @@ export default function Dashboard() {
             errorData.error || "Falha ao carregar dados do dashboard."
           );
         }
-        const data: DashboardData = await response.json();
+        const data: DashboardData | DashboardUnidadeData = await response.json();
         setDashboardData(data);
       } catch (err) {
         setError(
@@ -125,6 +131,10 @@ export default function Dashboard() {
 
   if (!dashboardData) {
     return null; // Ou um estado vazio / placeholder
+  }
+
+  if (dashboardData.escopo === "unidade") {
+    return <DashboardUnidade data={dashboardData} />;
   }
 
   const { metrics, alerts, recentContracts } = dashboardData;

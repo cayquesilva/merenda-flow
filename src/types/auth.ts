@@ -45,15 +45,19 @@ export type ModuleName =
   | "confirmacao_recebimento"
   | "confirmacao_relatorio"
   | "estoque"
+  | "catalogo_qrcode"
   | "relatorios"
+  | "relatorios_gerais"
   | "usuarios"
   | "percapita"
   | "almoxarifado"
   | "configuracoes"
+  | "integracoes"
   | "assistente"
   | "auditoria";
 
-export type ModuleAction = "create" | "update" | "read" | "write" | "delete"; // ou qualquer outro conjunto que você usa
+// "saida": só registrar saídas de estoque (comissão de recebimento).
+export type ModuleAction = "create" | "update" | "read" | "write" | "delete" | "saida";
 
 export interface ModulePermission {
   module: ModuleName;
@@ -65,158 +69,106 @@ export interface CategoryPermissions {
   permissions: Partial<Record<ModuleName, ModulePermission>>;
 }
 
-export const USER_CATEGORIES: Partial<
-  Record<UserCategory, CategoryPermissions>
-> = {
-  administracao_tecnica: {
-    label: "Administração Técnica",
-    permissions: {
-      dashboard: { module: "dashboard", actions: ["read"] },
-      contratos: {
-        module: "contratos",
-        actions: ["read", "create", "update", "delete"],
-      },
-      fichas: {
-        module: "fichas",
-        actions: ["read", "create", "update", "delete"],
-      },
-      empenhos: {
-        module: "empenhos",
-        actions: ["read", "create", "update", "delete"],
-      },
-      fornecedores: {
-        module: "fornecedores",
-        actions: ["read", "create", "update", "delete"],
-      },
-      unidades: {
-        module: "unidades",
-        actions: ["read", "create", "update", "delete"],
-      },
-      pedidos: {
-        module: "pedidos",
-        actions: ["read", "create", "update", "delete"],
-      },
-      recibos: {
-        module: "recibos",
-        actions: ["read", "create", "update", "delete"],
-      },
-      confirmacao_recebimento: {
-        module: "confirmacao_recebimento",
-        actions: ["read", "create", "update", "delete"],
-      },
-      confirmacao_relatorio: {
-        module: "confirmacao_relatorio",
-        actions: ["read", "create", "update", "delete"],
-      },
-      estoque: {
-        module: "estoque",
-        actions: ["read", "create", "update", "delete"],
-      },
-      relatorios: {
-        module: "relatorios",
-        actions: ["read", "create", "update", "delete"],
-      },
-      usuarios: {
-        module: "usuarios",
-        actions: ["read", "create", "update", "delete"],
-      },
-      percapita: {
-        module: "percapita",
-        actions: ["read", "create", "update", "delete"],
-      },
-      almoxarifado: {
-        module: "almoxarifado",
-        actions: ["read", "create", "update", "delete"],
-      },
-      configuracoes: {
-        module: "configuracoes",
-        actions: ["read", "update"],
-      },
-      assistente: { module: "assistente", actions: ["read", "create"] },
-      auditoria: { module: "auditoria", actions: ["read"] },
-    },
-  },
-  gerencia_nutricao: {
-    label: "Gerência de Nutrição",
-    permissions: {
-      dashboard: { module: "dashboard", actions: ["read"] },
-      contratos: { module: "contratos", actions: ["read", "create", "update"] },
-      // Leitura: a nutrição escolhe o empenho ao montar os pedidos.
-      empenhos: { module: "empenhos", actions: ["read"] },
-      fornecedores: {
-        module: "fornecedores",
-        actions: ["read", "create", "update"],
-      },
-      unidades: { module: "unidades", actions: ["read", "create", "update"] },
-      pedidos: { module: "pedidos", actions: ["read", "create", "update"] },
-      recibos: { module: "recibos", actions: ["read", "create", "update"] },
-      confirmacao_recebimento: {
-        module: "confirmacao_recebimento",
-        actions: ["read", "create", "update"],
-      },
-      confirmacao_relatorio: {
-        module: "confirmacao_relatorio",
-        actions: ["read", "create", "update"],
-      },
-      estoque: { module: "estoque", actions: ["read", "update"] },
-      assistente: { module: "assistente", actions: ["read", "create"] },
-      relatorios: { module: "relatorios", actions: ["read", "create"] },
-      percapita: {
-        module: "percapita",
-        actions: ["read", "create", "update", "delete"],
-      },
-    },
-  },
-  gerencia_almoxarifado: {
-    label: "Gerência de Almoxarifado",
-    permissions: {
-      dashboard: { module: "dashboard", actions: ["read"] },
-      almoxarifado: {
-        module: "almoxarifado",
-        actions: ["read", "create", "update", "delete"],
-      },
-      fornecedores: { module: "fornecedores", actions: ["read"] },
-      unidades: { module: "unidades", actions: ["read"] },
-      relatorios: { module: "relatorios", actions: ["read", "create"] },
-    },
-  },
-  financeiro: {
-    label: "Financeiro",
-    permissions: {
-      dashboard: { module: "dashboard", actions: ["read"] },
-      fichas: {
-        module: "fichas",
-        actions: ["read", "create", "update", "delete"],
-      },
-      contratos: { module: "contratos", actions: ["read"] },
-      empenhos: {
-        module: "empenhos",
-        actions: ["read", "create", "update", "delete"],
-      },
-      fornecedores: { module: "fornecedores", actions: ["read"] },
-    },
-  },
-  comissao_recebimento: {
-    label: "Comissão de Recebimento",
-    permissions: {
-      recibos: { module: "recibos", actions: ["read"] },
-      estoque: { module: "estoque", actions: ["read"] },
-      confirmacao_recebimento: {
-        module: "confirmacao_recebimento",
-        actions: ["read", "create"],
-      },
-      almoxarifado: { module: "almoxarifado", actions: ["read"] },
-      assistente: { module: "assistente", actions: ["read", "create"] },
-    },
-  },
-  // NOVO: Adicionada a categoria 'nutricionistas_externas' com suas permissões específicas.
-  nutricionistas_externas: {
-    label: "Nutricionistas Externas",
-    permissions: {
-      recibos: { module: "recibos", actions: ["read"] },
-      estoque: { module: "estoque", actions: ["read", "create", "update"] }, // create/update para movimentações
-      assistente: { module: "assistente", actions: ["read", "create"] },
-      relatorios: { module: "relatorios", actions: ["read"] },
-    },
-  },
-} as const;
+const TUDO: ModuleAction[] = ["read", "create", "update", "delete"];
+const EDITA: ModuleAction[] = ["read", "create", "update"];
+
+const perfil = (
+  label: string,
+  modulos: Partial<Record<ModuleName, ModuleAction[]>>
+): CategoryPermissions => ({
+  label,
+  permissions: Object.fromEntries(
+    Object.entries(modulos).map(([module, actions]) => [
+      module,
+      { module: module as ModuleName, actions: actions as ModuleAction[] },
+    ])
+  ),
+});
+
+// Matriz de acesso por perfil. É a mesma de back-end/permissoes.ts (PERMISSOES), que é quem
+// decide de fato; aqui ela só esconde telas e botões. Altere as duas juntas.
+export const USER_CATEGORIES: Partial<Record<UserCategory, CategoryPermissions>> = {
+  administracao_tecnica: perfil("Administração Técnica", {
+    dashboard: ["read"],
+    fornecedores: TUDO,
+    unidades: TUDO,
+    fichas: TUDO,
+    contratos: TUDO,
+    empenhos: TUDO,
+    percapita: TUDO,
+    pedidos: TUDO,
+    recibos: TUDO,
+    confirmacao_recebimento: TUDO,
+    confirmacao_relatorio: TUDO,
+    estoque: TUDO,
+    catalogo_qrcode: ["read"],
+    relatorios: TUDO,
+    relatorios_gerais: ["read"],
+    almoxarifado: TUDO,
+    assistente: ["read", "create"],
+    usuarios: TUDO,
+    auditoria: ["read"],
+    configuracoes: ["read", "update"],
+    integracoes: ["read", "update"],
+  }),
+  gerencia_nutricao: perfil("Gerência de Nutrição", {
+    dashboard: ["read"],
+    fornecedores: EDITA,
+    unidades: EDITA,
+    contratos: EDITA,
+    // Leitura: a nutrição escolhe o empenho ao montar os pedidos.
+    empenhos: ["read"],
+    percapita: TUDO,
+    pedidos: EDITA,
+    recibos: EDITA,
+    // Confirma só recibos das unidades vinculadas (o servidor confere).
+    confirmacao_recebimento: EDITA,
+    confirmacao_relatorio: EDITA,
+    estoque: EDITA,
+    catalogo_qrcode: ["read"],
+    relatorios: ["read", "create"],
+    relatorios_gerais: ["read"],
+    assistente: ["read", "create"],
+  }),
+  financeiro: perfil("Financeiro", {
+    dashboard: ["read"],
+    fornecedores: ["read"],
+    unidades: ["read"],
+    fichas: TUDO,
+    contratos: ["read"],
+    empenhos: TUDO,
+    pedidos: ["read"],
+    recibos: ["read"],
+    confirmacao_relatorio: ["read"],
+    estoque: EDITA,
+  }),
+  comissao_recebimento: perfil("Comissão de Recebimento", {
+    dashboard: ["read"],
+    recibos: ["read"],
+    confirmacao_recebimento: ["read", "create"],
+    estoque: ["read", "saida"],
+    catalogo_qrcode: ["read"],
+    almoxarifado: ["read"],
+    assistente: ["read", "create"],
+  }),
+  nutricionistas_externas: perfil("Nutricionistas Externas", {
+    dashboard: ["read"],
+    recibos: ["read"],
+    estoque: EDITA,
+    catalogo_qrcode: ["read"],
+    relatorios: ["read"],
+    assistente: ["read", "create"],
+  }),
+  gerencia_almoxarifado: perfil("Gerência de Almoxarifado", {
+    dashboard: ["read"],
+    almoxarifado: TUDO,
+    relatorios: ["read", "create"],
+    relatorios_gerais: ["read"],
+  }),
+};
+
+// Perfis que só enxergam as unidades vinculadas ao usuário.
+export const CATEGORIAS_POR_UNIDADE: UserCategory[] = [
+  "comissao_recebimento",
+  "nutricionistas_externas",
+];

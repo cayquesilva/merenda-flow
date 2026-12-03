@@ -144,6 +144,8 @@ interface MovimentacaoDialogProps {
   onSuccess: () => void;
   unidades: UnidadeEducacional[];
   disabled?: boolean;
+  // Só a opção de saída (comissão de recebimento).
+  somenteSaida?: boolean;
 }
 
 function MovimentacaoDialog({
@@ -151,6 +153,7 @@ function MovimentacaoDialog({
   onSuccess,
   unidades,
   disabled = false,
+  somenteSaida = false,
 }: MovimentacaoDialogProps) {
   const [open, setOpen] = useState(false);
   const [formData, setFormData] = useState({
@@ -366,11 +369,16 @@ function MovimentacaoDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="entrada">Entrada</SelectItem>
+                {/* A comissão de recebimento só registra saídas. */}
+                {!somenteSaida && <SelectItem value="entrada">Entrada</SelectItem>}
                 <SelectItem value="saida">Saída (Consumo)</SelectItem>
-                <SelectItem value="remanejamento">Remanejamento</SelectItem>
-                <SelectItem value="descarte">Descarte</SelectItem>
-                <SelectItem value="ajuste">Ajuste</SelectItem>
+                {!somenteSaida && (
+                  <>
+                    <SelectItem value="remanejamento">Remanejamento</SelectItem>
+                    <SelectItem value="descarte">Descarte</SelectItem>
+                    <SelectItem value="ajuste">Ajuste</SelectItem>
+                  </>
+                )}
               </SelectContent>
             </Select>
           </div>
@@ -644,7 +652,11 @@ export default function Estoque() {
   });
 
   const { user } = useAuth();
-  const { hasPermission } = useAuth();
+  const { hasPermission, canAccessModule } = useAuth();
+  // Movimenta quem cria no estoque; a comissão só dá saída.
+  const podeMovimentar = hasPermission("estoque", "create") || hasPermission("estoque", "saida");
+  const somenteSaida = !hasPermission("estoque", "create");
+  const podeGerarQR = canAccessModule("catalogo_qrcode");
 
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -843,10 +855,12 @@ export default function Estoque() {
             Gerencie o estoque de cada unidade educacional
           </p>
         </div>
-        <Button onClick={handleNavigateToQRCodeCatalog} variant="outline">
-          <QrCode className="mr-2 h-4 w-4" />
-          Gerar Catálogo QR
-        </Button>
+        {podeGerarQR && (
+          <Button onClick={handleNavigateToQRCodeCatalog} variant="outline">
+            <QrCode className="mr-2 h-4 w-4" />
+            Gerar Catálogo QR
+          </Button>
+        )}
       </div>
 
       {/* Estatísticas */}
@@ -1079,16 +1093,19 @@ export default function Estoque() {
                                 estoque={item}
                                 onSuccess={handleSuccess}
                                 unidades={todasAsUnidades}
-                                disabled={!hasPermission("estoque", "update")}
+                                disabled={!podeMovimentar}
+                                somenteSaida={somenteSaida}
                               />
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => handleGenerateQRCode(item)}
-                              >
-                                <QrCode className="h-3 w-3" />
-                                Gerar QR
-                              </Button>
+                              {podeGerarQR && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleGenerateQRCode(item)}
+                                >
+                                  <QrCode className="h-3 w-3" />
+                                  Gerar QR
+                                </Button>
+                              )}
                             </div>
                           </TableCell>
                         </TableRow>

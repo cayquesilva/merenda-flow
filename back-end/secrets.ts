@@ -2,11 +2,11 @@ import crypto from "crypto";
 
 // Cifra segredos guardados no banco (AES-256-GCM). A chave deriva de APP_SECRET
 // (ou, na falta dele, de JWT_SECRET) e não é salva em lugar nenhum.
-const chaveDeCifra = () =>
-  crypto
-    .createHash("sha256")
-    .update(process.env.APP_SECRET || process.env.JWT_SECRET || "fallback-secret-key")
-    .digest();
+const chaveDeCifra = () => {
+  const segredo = process.env.APP_SECRET || process.env.JWT_SECRET;
+  if (!segredo) throw new Error("APP_SECRET/JWT_SECRET não definido.");
+  return crypto.createHash("sha256").update(segredo).digest();
+};
 
 export function cifrar(texto: string): string {
   const iv = crypto.randomBytes(12);

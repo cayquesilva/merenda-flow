@@ -36,7 +36,11 @@ export function LoginForm() {
         setError("Email ou senha inválidos");
       }
     } catch (err) {
-      setError("Erro ao fazer login. Tente novamente.");
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Erro ao fazer login. Tente novamente."
+      );
     } finally {
       setLoading(false);
     }

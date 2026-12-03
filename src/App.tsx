@@ -7,6 +7,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { BrandingProvider } from "./contexts/BrandingContext";
 import Configuracoes from "./pages/Configuracoes";
+import Integracoes from "./pages/Integracoes";
 import Assistente from "./pages/Assistente";
 import Auditoria from "./pages/Auditoria";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -260,7 +261,7 @@ function AppContent() {
         <Route
           path="/catalogo-qrcode"
           element={
-            <ProtectedRoute module="estoque">
+            <ProtectedRoute module="catalogo_qrcode">
               <QRCodeCatalog />
             </ProtectedRoute>
           }
@@ -268,7 +269,7 @@ function AppContent() {
         <Route
           path="/relatorios/movimentacao-responsavel"
           element={
-            <ProtectedRoute module="estoque">
+            <ProtectedRoute module="relatorios">
               <RelatorioMovimentacaoResponsavel />
             </ProtectedRoute>
           }
@@ -326,6 +327,14 @@ function AppContent() {
           element={
             <ProtectedRoute module="configuracoes">
               <Configuracoes />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/integracoes"
+          element={
+            <ProtectedRoute module="integracoes">
+              <Integracoes />
             </ProtectedRoute>
           }
         />

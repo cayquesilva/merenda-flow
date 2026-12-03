@@ -24,6 +24,7 @@ import {
   devolverSaldoNaoEntregue,
 } from "./financeiro";
 import { registrarOfficeHealth } from "./health";
+import { criarPortaoDeAcesso, criarLimiteLogin } from "./permissoes";
 
 dotenv.config();
 
@@ -43,7 +44,20 @@ app.use(express.json({ limit: "10mb" }));
 const storage = multer.memoryStorage();
 const upload = multer({ storage: storage });
 
-const JWT_SECRET = process.env.JWT_SECRET || "fallback-secret-key";
+// Assina e confere os tokens de login. Sem um segredo próprio, qualquer um que conheça o
+// código consegue forjar um token de administrador; por isso o servidor nem sobe sem ele.
+const JWT_SECRET = (process.env.JWT_SECRET ?? "").trim();
+{
+  const producao = process.env.NODE_ENV === "production";
+  const exemplo = JWT_SECRET === "troque-por-um-valor-aleatorio-longo";
+  if (!JWT_SECRET || (producao && (JWT_SECRET.length < 32 || exemplo))) {
+    console.error(
+      "[CONFIG] JWT_SECRET ausente ou fraco. Defina um valor aleatório de pelo menos 32 caracteres " +
+        "(node -e \"console.log(require('crypto').randomBytes(48).toString('hex'))\")."
+    );
+    process.exit(1);
+  }
+}
 
 // Estilo comum dos PDFs de relatório: fonte compacta, tabelas que quebram o texto dentro da
 // página (nada passa da margem), cabeçalho da tabela repetido a cada página e linhas que
@@ -130,12 +144,26 @@ const requireCategoria =
 
 const requireAdmin = requireCategoria(CATEGORIA_ADMIN);
 
+// Perfis presos a unidades (comissão, nutricionistas externas) só enxergam as unidades
+// vinculadas ao usuário; os demais, todas.
+const filtroUnidadesDoUsuario = (req: Request) => {
+  const permitidas = (req as AuthenticatedRequest).unidadesPermitidas;
+  return permitidas ? { id: { in: permitidas } } : {};
+};
+const podeVerUnidade = (req: Request, unidadeId: string) => {
+  const permitidas = (req as AuthenticatedRequest).unidadesPermitidas;
+  return !permitidas || permitidas.includes(unidadeId);
+};
+
 // ALTERAÇÃO: O middleware de autenticação agora busca as unidades vinculadas ao usuário, se aplicável.
 const authenticateToken = async (
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
 ) => {
+  // O portão da API já autenticou esta requisição.
+  if (req.user) return next();
+
   const authHeader = req.headers["authorization"];
   const token = authHeader && authHeader.split(" ")[1];
 
@@ -144,7 +172,7 @@ const authenticateToken = async (
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }) as JwtPayload;
     if (!decoded || typeof decoded !== "object" || !decoded.userId) {
       return res.status(403).json({ error: "Token inválido" });
     }
@@ -200,7 +228,7 @@ const optionalAuthenticateToken = async (
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }) as JwtPayload;
     if (decoded && typeof decoded === "object" && decoded.userId) {
       const { userId, categoria, nome } = decoded;
       req.userId = userId;
@@ -225,6 +253,14 @@ const optionalAuthenticateToken = async (
   return next();
 };
 
+// Toda rota de /api exige login e permissão do perfil (matriz em permissoes.ts),
+// menos o login e a marca da tela de login. Vale também para as rotas registradas
+// depois em assistente.ts, financeiro.ts e auditoria.ts.
+app.use(
+  "/api",
+  criarPortaoDeAcesso(authenticateToken as unknown as RequestHandler)
+);
+
 interface DadosAtualizacaoUsuario {
   nome?: string;
   email?: string;
@@ -234,13 +270,24 @@ interface DadosAtualizacaoUsuario {
 }
 // --- ROTAS DE AUTENTICAÇÃO ---
 
+// Até 10 falhas por e-mail e 50 por IP a cada 15 minutos; depois, 429 até a janela passar.
+const limiteLogin = criarLimiteLogin({ maxPorEmail: 10, maxPorIp: 50, janelaMs: 15 * 60_000 });
+// Mesma resposta para e-mail inexistente, conta inativa e senha errada: não revela quem tem conta.
+const CREDENCIAIS_INVALIDAS = "E-mail ou senha inválidos.";
+const HASH_FICTICIO = bcrypt.hashSync("sem-usuario", 10);
+
 // Login
-app.post("/api/auth/login", async (req: Request, res: Response) => {
-  const { email, senha } = req.body;
+app.post("/api/auth/login", limiteLogin.bloquear, async (req: Request, res: Response) => {
+  const { email, senha } = req.body ?? {};
+
+  // Texto puro: um objeto aqui viraria filtro do Prisma ({ contains: ... }).
+  if (typeof email !== "string" || typeof senha !== "string" || !email || !senha) {
+    return res.status(400).json({ error: "Informe e-mail e senha." });
+  }
 
   try {
     const usuario = await prisma.usuario.findUnique({
-      where: { email },
+      where: { email: email.trim() },
       include: {
         unidadesEducacionais: {
           select: { id: true, nome: true },
@@ -249,18 +296,16 @@ app.post("/api/auth/login", async (req: Request, res: Response) => {
       },
     });
 
-    if (!usuario || !usuario.ativo) {
-      return res
-        .status(401)
-        .json({ error: "Credenciais inválidas, User Inativo" });
+    // Compara mesmo sem usuário, para o tempo de resposta não denunciar e-mails cadastrados.
+    const senhaValida = await bcrypt.compare(
+      senha,
+      usuario?.senha ?? HASH_FICTICIO
+    );
+    if (!usuario || !usuario.ativo || !senhaValida) {
+      limiteLogin.registrarFalha(req);
+      return res.status(401).json({ error: CREDENCIAIS_INVALIDAS });
     }
-
-    const senhaValida = await bcrypt.compare(senha, usuario.senha);
-    if (!senhaValida) {
-      return res
-        .status(401)
-        .json({ error: "Credenciais inválidas, Senha Inválida" });
-    }
+    limiteLogin.limpar(req);
 
     const token = jwt.sign(
       {
@@ -2313,7 +2358,7 @@ app.get("/api/contratos-ativos", async (req: Request, res: Response) => {
 app.get("/api/unidades-ativas", async (req: Request, res: Response) => {
   try {
     const unidades = await prisma.unidadeEducacional.findMany({
-      where: { ativo: true },
+      where: { ativo: true, ...filtroUnidadesDoUsuario(req) },
       select: { id: true, nome: true, codigo: true },
       orderBy: { nome: "asc" },
     });
@@ -4132,6 +4177,9 @@ app.get("/api/recibos/:id", async (req: Request, res: Response) => {
     if (!reciboSolicitado) {
       return res.status(404).json({ error: "Recibo não encontrado." });
     }
+    if (!podeVerUnidade(req, reciboSolicitado.unidadeEducacionalId)) {
+      return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
+    }
 
     // ==================================================================
     // ATUALIZAÇÃO CRÍTICA: Loop corrigido para evitar erro de tipo
@@ -4339,23 +4387,14 @@ app.get(
       if (!recibo) {
         return res.status(404).json({ error: "Recibo não encontrado." });
       }
-      // NOVO: LÓGICA DE PERMISSÃO AJUSTADA
-      // Verifica se há um usuário logado e se ele tem restrição de unidades.
-      if (req.user && req.unidadesPermitidas) {
-        // CONDIÇÃO ESPECIAL: Se o usuário for da 'comissao_recebimento',
-        // esta verificação de unidade é ignorada, permitindo o acesso.
-        const isComissaoRecebimento =
-          req.user.categoria === "comissao_recebimento";
-
-        if (
-          !isComissaoRecebimento &&
-          !req.unidadesPermitidas.includes(recibo.unidadeEducacionalId)
-        ) {
-          return res.status(403).json({
-            error:
-              "Acesso negado. Você não tem permissão para visualizar o recibo desta unidade.",
-          });
-        }
+      // Perfis presos a unidades (inclusive a comissão de recebimento) só abrem
+      // recibos das unidades vinculadas. Conferido antes do status, para não revelar
+      // a situação de recibos de outras escolas.
+      if (!podeVerUnidade(req, recibo.unidadeEducacionalId)) {
+        return res.status(403).json({
+          error:
+            "Acesso negado. Você não tem permissão para visualizar o recibo desta unidade.",
+        });
       }
 
       if (!["pendente"].includes(recibo.status)) {
@@ -4420,6 +4459,23 @@ app.post(
 
         if (!recibo) {
           throw new ErroNegocio("Recibo não encontrado.", 404);
+        }
+        // Administração confirma qualquer recibo; comissão de recebimento e nutrição
+        // interna, só os das unidades vinculadas ao usuário.
+        const categoriaUsuario = (req as AuthenticatedRequest).user?.categoria;
+        if (categoriaUsuario !== CATEGORIA_ADMIN) {
+          const vinculo = await tx.usuario.count({
+            where: {
+              id: (req as AuthenticatedRequest).userId,
+              unidadesEducacionais: { some: { id: recibo.unidadeEducacionalId } },
+            },
+          });
+          if (!vinculo) {
+            throw new ErroNegocio(
+              "Você só pode confirmar recibos das unidades vinculadas ao seu usuário.",
+              403
+            );
+          }
         }
         // Mesma regra da tela: só recibos pendentes são confirmados. Confirmar de
         // novo duplicaria a entrada no estoque e a devolução de saldo ao empenho.
@@ -4687,6 +4743,9 @@ app.get("/api/recibos/imprimir/:id", async (req: Request, res: Response) => {
       },
     });
 
+    if (recibo && !podeVerUnidade(req, recibo.unidadeEducacionalId)) {
+      return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
+    }
     if (!recibo) {
       return res
         .status(404)
@@ -4714,7 +4773,16 @@ app.get(
         : undefined;
     try {
       const recibosDoPedido = await prisma.recibo.findMany({
-        where: { pedidoId, ...(unidadeEducacionalId && { unidadeEducacionalId }) },
+        where: {
+          pedidoId,
+          AND: [
+            unidadeEducacionalId ? { unidadeEducacionalId } : {},
+            // Perfis presos a unidades recebem só os recibos das suas unidades.
+            (req as AuthenticatedRequest).unidadesPermitidas
+              ? { unidadeEducacionalId: { in: (req as AuthenticatedRequest).unidadesPermitidas } }
+              : {},
+          ],
+        },
         include: {
           pedido: {
             include: {
@@ -5090,6 +5158,9 @@ app.get(
   async (req: Request, res: Response) => {
     const { unidadeId } = req.params;
     const { q } = req.query;
+    if (!podeVerUnidade(req, unidadeId)) {
+      return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
+    }
 
     try {
       const estoque = await prisma.estoque.findMany({
@@ -5297,8 +5368,9 @@ app.post(
           req.unidadesPermitidas &&
           !req.unidadesPermitidas.includes(estoqueOrigem.unidadeEducacionalId)
         ) {
-          throw new Error(
-            "Usuário não tem permissão para acessar o estoque desta unidade."
+          throw new ErroNegocio(
+            "Usuário não tem permissão para acessar o estoque desta unidade.",
+            403
           );
         }
 
@@ -5309,6 +5381,17 @@ app.post(
           | "ajuste"
           | "remanejamento"
           | "descarte";
+
+        // Quantidade negativa invertia o sentido: uma "saída" de -50 somava 50 ao estoque.
+        if (!["entrada", "saida", "ajuste", "remanejamento", "descarte"].includes(tipoMovimentacao)) {
+          throw new ErroNegocio("Tipo de movimentação inválido.");
+        }
+        if (!Number.isFinite(quantidadeNum) || quantidadeNum < 0 || (tipoMovimentacao !== "ajuste" && quantidadeNum === 0)) {
+          throw new ErroNegocio("Informe uma quantidade maior que zero.");
+        }
+        if (tipoMovimentacao === "remanejamento" && unidadeDestinoId === estoqueOrigem.unidadeEducacionalId) {
+          throw new ErroNegocio("A unidade de destino deve ser diferente da de origem.");
+        }
 
         // 2. Validações gerais
         if (
@@ -5483,6 +5566,9 @@ app.post(
         data: result,
       });
     } catch (error) {
+      if (error instanceof ErroNegocio) {
+        return res.status(error.status).json({ error: error.message });
+      }
       console.error("Erro ao registrar movimentação:", error);
       const errorMessage =
         error instanceof Error ? error.message : "Erro desconhecido";
@@ -5497,12 +5583,24 @@ app.put(
   async (req: Request, res: Response) => {
     const { id } = req.params;
     const { quantidadeMinima } = req.body;
+    const minima = Number(quantidadeMinima);
+    if (!Number.isFinite(minima) || minima < 0) {
+      return res.status(400).json({ error: "Quantidade mínima inválida." });
+    }
 
     try {
+      const atual = await prisma.estoque.findUnique({
+        where: { id },
+        select: { unidadeEducacionalId: true },
+      });
+      if (!atual) return res.status(404).json({ error: "Item de estoque não encontrado." });
+      if (!podeVerUnidade(req, atual.unidadeEducacionalId)) {
+        return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
+      }
       const estoque = await prisma.estoque.update({
         where: { id },
         data: {
-          quantidadeMinima: Number(quantidadeMinima),
+          quantidadeMinima: minima,
           ultimaAtualizacao: new Date(),
         },
         include: {
@@ -5532,8 +5630,18 @@ app.post(
     const motivo = "Consumo diário (QR Code)";
     const responsavel = "Merendeira (QR Code)";
 
-    if (isNaN(quantidadeSaida) || quantidadeSaida <= 0) {
+    if (!Number.isFinite(quantidadeSaida) || quantidadeSaida <= 0) {
       return res.status(400).json({ error: "Quantidade de saída inválida." });
+    }
+    // O QR code leva o id do estoque: sem esta checagem, qualquer perfil por unidade
+    // daria saída no estoque de outra escola.
+    const alvo = await prisma.estoque.findUnique({
+      where: { id: estoqueId },
+      select: { unidadeEducacionalId: true },
+    });
+    if (!alvo) return res.status(404).json({ error: "Item de estoque não encontrado." });
+    if (!podeVerUnidade(req, alvo.unidadeEducacionalId)) {
+      return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
     }
 
     try {
@@ -5607,6 +5715,9 @@ app.get(
   "/api/estoque/catalogo-qrcode/:unidadeId",
   async (req: Request, res: Response) => {
     const { unidadeId } = req.params;
+    if (!podeVerUnidade(req, unidadeId)) {
+      return res.status(403).json({ error: "Você não tem acesso aos dados desta unidade." });
+    }
     try {
       const itensEstoque = await prisma.estoque.findMany({
         where: {
@@ -6651,7 +6762,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const unidades = await prisma.unidadeEducacional.findMany({
-        where: { ativo: true },
+        where: { ativo: true, ...filtroUnidadesDoUsuario(req) },
         select: {
           id: true,
           nome: true,
@@ -6693,7 +6804,7 @@ app.get(
   async (req: Request, res: Response) => {
     try {
       const unidades = await prisma.unidadeEducacional.findMany({
-        where: { ativo: true },
+        where: { ativo: true, ...filtroUnidadesDoUsuario(req) },
         select: {
           id: true,
           nome: true,
@@ -6719,8 +6830,90 @@ app.get(
 
 /// --- ROTA DE DASHBOARD --- ///
 // COMENTÁRIO: Rota para buscar todos os dados do Dashboard
+// Dashboard de quem é preso a unidades (comissão, nutricionistas externas): só os
+// recibos e o estoque das unidades vinculadas; nada de contratos e valores da rede.
+async function dashboardDasUnidades(unidadeIds: string[]) {
+  const daUnidade = { unidadeEducacionalId: { in: unidadeIds } };
+  const trintaDiasAtras = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+  const [unidades, recibosPendentes, recibosConfirmados30d, proximasEntregas, estoques, ultimasMovimentacoes] =
+    await Promise.all([
+      prisma.unidadeEducacional.findMany({
+        where: { id: { in: unidadeIds } },
+        select: { id: true, nome: true, codigo: true },
+        orderBy: { nome: "asc" },
+      }),
+      prisma.recibo.count({ where: { ...daUnidade, status: "pendente" } }),
+      prisma.recibo.count({
+        where: { ...daUnidade, status: { in: ["confirmado", "parcial"] }, createdAt: { gte: trintaDiasAtras } },
+      }),
+      prisma.recibo.findMany({
+        where: { ...daUnidade, status: "pendente" },
+        select: {
+          id: true,
+          numero: true,
+          dataEntrega: true,
+          unidadeEducacional: { select: { nome: true } },
+          pedido: { select: { numero: true } },
+        },
+        orderBy: { dataEntrega: "asc" },
+        take: 5,
+      }),
+      prisma.estoque.findMany({
+        where: daUnidade,
+        select: {
+          id: true,
+          quantidadeAtual: true,
+          quantidadeMinima: true,
+          unidadeEducacional: { select: { nome: true } },
+          itemContrato: { select: { nome: true, unidadeMedida: { select: { sigla: true } } } },
+        },
+      }),
+      prisma.movimentacaoEstoque.findMany({
+        where: { estoque: daUnidade },
+        select: {
+          id: true,
+          tipo: true,
+          quantidade: true,
+          dataMovimentacao: true,
+          estoque: {
+            select: {
+              unidadeEducacional: { select: { nome: true } },
+              itemContrato: { select: { nome: true, unidadeMedida: { select: { sigla: true } } } },
+            },
+          },
+        },
+        orderBy: { dataMovimentacao: "desc" },
+        take: 5,
+      }),
+    ]);
+
+  const abaixoDoMinimo = estoques
+    .filter((e) => e.quantidadeMinima > 0 && e.quantidadeAtual <= e.quantidadeMinima)
+    .sort((a, b) => a.quantidadeAtual / a.quantidadeMinima - b.quantidadeAtual / b.quantidadeMinima);
+
+  return {
+    escopo: "unidade" as const,
+    unidades,
+    metrics: {
+      recibosPendentes,
+      recibosConfirmados30d,
+      itensEmEstoque: estoques.filter((e) => e.quantidadeAtual > 0).length,
+      itensAbaixoDoMinimo: abaixoDoMinimo.length,
+    },
+    proximasEntregas,
+    estoqueBaixo: abaixoDoMinimo.slice(0, 5),
+    ultimasMovimentacoes,
+  };
+}
+
 app.get("/api/dashboard-data", async (req: Request, res: Response) => {
   try {
+    const unidadesPermitidas = (req as AuthenticatedRequest).unidadesPermitidas;
+    if (unidadesPermitidas) {
+      return res.json(await dashboardDasUnidades(unidadesPermitidas));
+    }
+
     // Métricas Principais
     const totalContratos = await prisma.contrato.count();
     const contratosAtivos = await prisma.contrato.count({
@@ -6826,6 +7019,7 @@ app.get("/api/dashboard-data", async (req: Request, res: Response) => {
     });
 
     res.json({
+      escopo: "rede",
       metrics: {
         totalContratos,
         contratosAtivos,
@@ -6866,7 +7060,9 @@ app.post(
 
       // Busca os dados do relatório a partir da rota de dados existente
       const reportDataResponse = await fetch(
-        `${backendUrl}/api/relatorios/consolidado-pedidos-data/${contratoId}`
+        `${backendUrl}/api/relatorios/consolidado-pedidos-data/${contratoId}`,
+        // A API exige login: repassa o token de quem pediu o PDF.
+        { headers: { Authorization: req.headers.authorization ?? "" } }
       );
       if (!reportDataResponse.ok) {
         throw new Error("Falha ao buscar dados do relatório.");
@@ -7003,7 +7199,7 @@ app.post(
         </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(false));
 
       await browser.close();
@@ -7080,7 +7276,9 @@ app.post(
       );
 
       const reportDataResponse = await fetch(
-        `${backendUrl}/api/relatorios/entregas?${params}`
+        `${backendUrl}/api/relatorios/entregas?${params}`,
+        // A API exige login: repassa o token de quem pediu o PDF.
+        { headers: { Authorization: req.headers.authorization ?? "" } }
       );
       if (!reportDataResponse.ok) {
         throw new Error("Falha ao buscar dados do relatório.");
@@ -7150,7 +7348,7 @@ app.post(
         </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(false));
 
       await browser.close();
@@ -7194,7 +7392,9 @@ app.post(
         throw new Error("Variável BACKEND_URL não definida no ambiente.");
       }
       const reportDataResponse = await fetch(
-        `${backendUrl}/api/relatorios/conformidade?${params}`
+        `${backendUrl}/api/relatorios/conformidade?${params}`,
+        // A API exige login: repassa o token de quem pediu o PDF.
+        { headers: { Authorization: req.headers.authorization ?? "" } }
       );
       if (!reportDataResponse.ok) {
         throw new Error("Falha ao buscar dados do relatório.");
@@ -7293,7 +7493,7 @@ app.post(
       </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(false));
 
       await browser.close();
@@ -7335,7 +7535,9 @@ app.post(
       const backendUrl = process.env.BACKEND_URL || "http://localhost:3001";
 
       const reportDataResponse = await fetch(
-        `${backendUrl}/api/relatorios/gastos-fornecedor?${params}`
+        `${backendUrl}/api/relatorios/gastos-fornecedor?${params}`,
+        // A API exige login: repassa o token de quem pediu o PDF.
+        { headers: { Authorization: req.headers.authorization ?? "" } }
       );
       if (!reportDataResponse.ok) {
         throw new Error("Falha ao buscar dados do relatório.");
@@ -7429,7 +7631,7 @@ app.post(
       </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(false));
 
       await browser.close();
@@ -7638,7 +7840,7 @@ app.post(
         </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(true));
 
       await browser.close();
@@ -7816,7 +8018,7 @@ app.post(
         </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(true));
 
       await browser.close();

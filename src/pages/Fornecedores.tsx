@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
 import {
   Card,
   CardContent,
@@ -52,6 +53,9 @@ function useDebounce(value: string, delay: number) {
 }
 
 export default function Fornecedores() {
+  const { hasPermission } = useAuth();
+  const podeCriar = hasPermission("fornecedores", "create");
+  const podeEditar = hasPermission("fornecedores", "update");
   const [searchTerm, setSearchTerm] = useState("");
   const debouncedSearchTerm = useDebounce(searchTerm, 300); // Aguarda 300ms após o usuário parar de digitar
 
@@ -106,7 +110,7 @@ export default function Fornecedores() {
             Gerencie os fornecedores cadastrados no sistema
           </p>
         </div>
-        <FornecedorDialog onSuccess={handleSuccess} />
+        {podeCriar && <FornecedorDialog onSuccess={handleSuccess} />}
       </div>
 
       {/* Filtros */}
@@ -203,10 +207,12 @@ export default function Fornecedores() {
                     <TableCell>
                       <div className="flex items-center space-x-2">
                         <FornecedorDetailDialog fornecedorId={fornecedor.id} />
-                        <FornecedorDialog
-                          fornecedor={fornecedor}
-                          onSuccess={handleSuccess}
-                        />
+                        {podeEditar && (
+                          <FornecedorDialog
+                            fornecedor={fornecedor}
+                            onSuccess={handleSuccess}
+                          />
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>

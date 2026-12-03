@@ -527,6 +527,18 @@ export function registrarAssistente({ app, prisma, authenticateToken, requireAdm
     "nutricionistas_externas"
   );
 
+  // Desligado na página de Integrações: o assistente some do menu e as rotas recusam.
+  const assistenteAtivo = async () =>
+    !!(await prisma.configuracao.findUnique({ where: { id: "default" }, select: { assistenteAtivo: true } }))
+      ?.assistenteAtivo;
+  const exigirAtivo: RequestHandler = (_req, res, next) => {
+    assistenteAtivo()
+      .then((ativo) =>
+        ativo ? next() : res.status(403).json({ error: "O assistente de voz está desativado. Fale com o administrador." })
+      )
+      .catch(next);
+  };
+
   // Limite simples por usuário, em memória (uma réplica).
   const acessos = new Map<string, number[]>();
   const limitar = (req: Req, res: Response, next: NextFunction) => {
@@ -564,6 +576,7 @@ export function registrarAssistente({ app, prisma, authenticateToken, requireAdm
         configurada: !!c?.openaiKeyEnc,
         final: c?.openaiKeyFinal ?? null,
         modelo: c?.assistenteModelo ?? "gpt-4o-mini",
+        ativo: !!c?.assistenteAtivo,
       });
     })
   );
@@ -573,12 +586,14 @@ export function registrarAssistente({ app, prisma, authenticateToken, requireAdm
     authenticateToken,
     requireAdmin,
     tratar(async (req, res) => {
-      const { openaiApiKey, removerChave, modelo } = req.body ?? {};
+      const { openaiApiKey, removerChave, modelo, ativo } = req.body ?? {};
       const dados: Prisma.ConfiguracaoUpdateInput = {};
 
       if (removerChave) {
         dados.openaiKeyEnc = null;
         dados.openaiKeyFinal = null;
+        // Sem chave o assistente não funciona: some para os usuários.
+        dados.assistenteAtivo = false;
       } else if (openaiApiKey !== undefined && openaiApiKey !== "") {
         const chave = String(openaiApiKey).trim();
         if (!/^sk-[A-Za-z0-9_\-]{16,300}$/.test(chave)) {
@@ -593,13 +608,29 @@ export function registrarAssistente({ app, prisma, authenticateToken, requireAdm
         dados.assistenteModelo = String(modelo);
       }
 
+      if (ativo !== undefined && !removerChave) {
+        if (typeof ativo !== "boolean") throw new ErroAssistente("Valor inválido para ativar o assistente.");
+        if (ativo) {
+          const atual = await prisma.configuracao.findUnique({ where: { id: "default" } });
+          if (!dados.openaiKeyEnc && !atual?.openaiKeyEnc) {
+            throw new ErroAssistente("Cadastre a chave da OpenAI antes de ativar o assistente.");
+          }
+        }
+        dados.assistenteAtivo = ativo;
+      }
+
       const c = await prisma.configuracao.upsert({
         where: { id: "default" },
         update: dados,
         create: { id: "default", ...(dados as Prisma.ConfiguracaoCreateInput) },
       });
       console.log(`[CONFIGURACAO] Assistente de voz atualizado por ${req.user!.nome} (${req.userId})`);
-      res.json({ configurada: !!c.openaiKeyEnc, final: c.openaiKeyFinal, modelo: c.assistenteModelo });
+      res.json({
+        configurada: !!c.openaiKeyEnc,
+        final: c.openaiKeyFinal,
+        modelo: c.assistenteModelo,
+        ativo: c.assistenteAtivo,
+      });
     })
   );
 
@@ -627,7 +658,8 @@ export function registrarAssistente({ app, prisma, authenticateToken, requireAdm
     authenticateToken,
     podeUsar,
     tratar(async (_req, res) => {
-      res.json({ disponivel: !!(await carregarConfig(prisma)) });
+      const ativo = await assistenteAtivo();
+      res.json({ ativo, disponivel: ativo && !!(await carregarConfig(prisma)) });
     })
   );
 
@@ -670,6 +702,7 @@ export function registrarAssistente({ app, prisma, authenticateToken, requireAdm
     "/api/assistente/voz",
     authenticateToken,
     podeUsar,
+    exigirAtivo,
     limitar as RequestHandler,
     audioUpload.single("audio"),
     tratar(async (req, res) => {
@@ -698,6 +731,7 @@ export function registrarAssistente({ app, prisma, authenticateToken, requireAdm
     "/api/assistente/texto",
     authenticateToken,
     podeUsar,
+    exigirAtivo,
     limitar as RequestHandler,
     tratar(async (req, res) => {
       const texto = String(req.body?.texto ?? "").trim().slice(0, 500);
@@ -710,6 +744,7 @@ export function registrarAssistente({ app, prisma, authenticateToken, requireAdm
     "/api/assistente/confirmar",
     authenticateToken,
     podeUsar,
+    exigirAtivo,
     limitar as RequestHandler,
     tratar(async (req, res) => {
       const { estoqueId, tipo, quantidade, transcricao } = req.body ?? {};
@@ -733,6 +768,7 @@ export function registrarAssistente({ app, prisma, authenticateToken, requireAdm
     "/api/assistente/falar",
     authenticateToken,
     podeUsar,
+    exigirAtivo,
     limitar as RequestHandler,
     tratar(async (req, res) => {
       const texto = String(req.body?.texto ?? "").trim().slice(0, 400);
