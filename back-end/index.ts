@@ -1628,12 +1628,86 @@ app.get(
   }
 );
 
+const COLUNAS_PLANILHA_UNIDADES = [
+  "codigo",
+  "nome",
+  "email",
+  "telefone",
+  "endereco",
+  "ativo",
+  "estudantesBercario",
+  "estudantesMaternal",
+  "estudantesPreEscola",
+  "estudantesRegular",
+  "estudantesIntegral",
+  "estudantesEja",
+] as const;
+
+const LARGURAS_COLUNAS_UNIDADES = [
+  { wch: 16 },
+  { wch: 36 },
+  { wch: 30 },
+  { wch: 18 },
+  { wch: 36 },
+  { wch: 10 },
+  { wch: 20 },
+  { wch: 20 },
+  { wch: 21 },
+  { wch: 19 },
+  { wch: 19 },
+  { wch: 16 },
+];
+
+// GET /api/unidades/template
+app.get("/api/unidades/template", authenticateToken, async (_req: Request, res: Response) => {
+  try {
+    const workbook = xlsx.utils.book_new();
+
+    const wsUnidades = xlsx.utils.aoa_to_sheet([[...COLUNAS_PLANILHA_UNIDADES]]);
+    wsUnidades["!cols"] = LARGURAS_COLUNAS_UNIDADES;
+    xlsx.utils.book_append_sheet(workbook, wsUnidades, "Unidades");
+
+    const instrucoes = [
+      ["Coluna", "Obrigatoriedade", "Descrição / Exemplo"],
+      ["codigo", "Obrigatório", "Código único da unidade (usado para criar ou atualizar). Ex.: ESC-001"],
+      ["nome", "Obrigatório", "Nome completo da unidade educacional. Ex.: EMEF Exemplo"],
+      ["email", "Obrigatório", "E-mail único da unidade. Ex.: escola001@municipio.gov.br"],
+      ["telefone", "Opcional", "Telefone de contato. Ex.: (83) 99999-0000"],
+      ["endereco", "Opcional", "Endereço da unidade. Ex.: Rua Principal, 100 - Centro"],
+      ["ativo", "Opcional", "Use 'Sim' ou 'Não'. Se ficar em branco, será cadastrado como 'Sim' (Ativo)."],
+      ["estudantesBercario", "Opcional", "Número inteiro de estudantes de Berçário (padrão: 0)."],
+      ["estudantesMaternal", "Opcional", "Número inteiro de estudantes de Maternal (padrão: 0)."],
+      ["estudantesPreEscola", "Opcional", "Número inteiro de estudantes de Pré-Escola (padrão: 0)."],
+      ["estudantesRegular", "Opcional", "Número inteiro de estudantes de Turmas Regulares (padrão: 0)."],
+      ["estudantesIntegral", "Opcional", "Número inteiro de estudantes de Turmas Integrais (padrão: 0)."],
+      ["estudantesEja", "Opcional", "Número inteiro de estudantes de EJA (padrão: 0)."],
+    ];
+    const wsInstrucoes = xlsx.utils.aoa_to_sheet(instrucoes);
+    wsInstrucoes["!cols"] = [{ wch: 22 }, { wch: 18 }, { wch: 72 }];
+    xlsx.utils.book_append_sheet(workbook, wsInstrucoes, "Instrucoes");
+
+    const excelBuffer = xlsx.write(workbook, { bookType: "xlsx", type: "buffer" });
+
+    res.setHeader("Content-Disposition", 'attachment; filename="template_unidades.xlsx"');
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    res.send(excelBuffer);
+  } catch (error) {
+    console.error("Erro ao gerar planilha modelo de unidades:", error);
+    res.status(500).json({ error: "Falha ao gerar a planilha modelo de unidades." });
+  }
+});
+
 // GET /api/unidades/exportar-dados
 app.get("/api/unidades/exportar-dados", authenticateToken, async (req: Request, res: Response) => {
   try {
-    const unidades = await prisma.unidadeEducacional.findMany();
-    
-    const rows = unidades.map((u: any) => ({
+    const unidades = await prisma.unidadeEducacional.findMany({
+      orderBy: { nome: "asc" },
+    });
+
+    const rows = unidades.map((u) => ({
       codigo: u.codigo,
       nome: u.nome,
       email: u.email,
@@ -1645,21 +1719,27 @@ app.get("/api/unidades/exportar-dados", authenticateToken, async (req: Request, 
       estudantesPreEscola: u.estudantesPreEscola,
       estudantesRegular: u.estudantesRegular,
       estudantesIntegral: u.estudantesIntegral,
-      estudantesEja: u.estudantesEja
+      estudantesEja: u.estudantesEja,
     }));
 
-    const worksheet = xlsx.utils.json_to_sheet(rows);
+    const worksheet = xlsx.utils.json_to_sheet(rows, {
+      header: [...COLUNAS_PLANILHA_UNIDADES],
+    });
+    worksheet["!cols"] = LARGURAS_COLUNAS_UNIDADES;
     const workbook = xlsx.utils.book_new();
-    xlsx.utils.book_append_sheet(workbook, worksheet, 'Unidades');
+    xlsx.utils.book_append_sheet(workbook, worksheet, "Unidades");
 
-    const excelBuffer = xlsx.write(workbook, { bookType: 'xlsx', type: 'buffer' });
+    const excelBuffer = xlsx.write(workbook, { bookType: "xlsx", type: "buffer" });
 
-    res.setHeader('Content-Disposition', 'attachment; filename=unidades_exportadas.xlsx');
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader("Content-Disposition", 'attachment; filename="unidades_exportadas.xlsx"');
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
     res.send(excelBuffer);
   } catch (error) {
-    console.error('Erro ao exportar unidades:', error);
-    res.status(500).json({ error: 'Falha ao exportar as unidades.' });
+    console.error("Erro ao exportar unidades:", error);
+    res.status(500).json({ error: "Falha ao exportar as unidades." });
   }
 });
 
@@ -1750,6 +1830,79 @@ app.delete("/api/unidades/:id", async (req: Request, res: Response) => {
 
 // ROTA 6: Importar Unidades via Planilha (VERSÃO APRIMORADA: CRIA OU ATUALIZA)
 // POST /api/unidades/importar
+const normalizarChavePlanilha = (chave: string) =>
+  chave
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\s_-]+/g, "")
+    .toLowerCase();
+
+const MAPA_COLUNAS_UNIDADES: Record<string, keyof PlanilhaUnidadeRow> = {
+  codigo: "codigo",
+  nome: "nome",
+  email: "email",
+  telefone: "telefone",
+  endereco: "endereco",
+  ativo: "ativo",
+  estudantesbercario: "estudantesBercario",
+  estudantesmaternal: "estudantesMaternal",
+  estudantespreescola: "estudantesPreEscola",
+  estudantesregular: "estudantesRegular",
+  estudantesintegral: "estudantesIntegral",
+  estudanteseja: "estudantesEja",
+};
+
+const extrairLinhaUnidade = (rawRow: Record<string, unknown>): PlanilhaUnidadeRow => {
+  const resultado: Record<string, unknown> = {};
+  for (const [chave, valor] of Object.entries(rawRow)) {
+    const campo = MAPA_COLUNAS_UNIDADES[normalizarChavePlanilha(chave)];
+    if (campo) {
+      resultado[campo] = valor;
+    }
+  }
+  return resultado as PlanilhaUnidadeRow;
+};
+
+const parseAtivoUnidade = (
+  valor: unknown,
+  rowErrors: string[]
+): boolean => {
+  if (valor === undefined || valor === null || String(valor).trim() === "") {
+    return true;
+  }
+  if (typeof valor === "boolean") {
+    return valor;
+  }
+  const norm = String(valor)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+  if (["sim", "s", "true", "1", "ativo", "yes"].includes(norm)) return true;
+  if (["nao", "n", "false", "0", "inativo", "no"].includes(norm)) return false;
+
+  rowErrors.push("Valor inválido na coluna 'ativo' (use 'Sim' ou 'Não').");
+  return true;
+};
+
+const parseEstudantes = (
+  valor: unknown,
+  nomeColuna: string,
+  rowErrors: string[]
+): number => {
+  if (valor === undefined || valor === null || String(valor).trim() === "") {
+    return 0;
+  }
+  const numero = Number(String(valor).trim().replace(",", "."));
+  if (!Number.isFinite(numero) || numero < 0 || !Number.isInteger(numero)) {
+    rowErrors.push(
+      `A coluna '${nomeColuna}' deve conter um número inteiro maior ou igual a zero.`
+    );
+    return 0;
+  }
+  return numero;
+};
+
 app.post(
   "/api/unidades/importar",
   authenticateToken,
@@ -1763,23 +1916,47 @@ app.post(
     let unidadesCriadas = 0;
     let unidadesAtualizadas = 0;
 
-    const transacoesPrisma: any[] = [];
+    const transacoesPrisma: Prisma.PrismaPromise<unknown>[] = [];
 
     try {
       const workbook = xlsx.read(req.file.buffer, { type: "buffer" });
       const sheetName = workbook.SheetNames[0];
+      if (!sheetName) {
+        return res.status(400).json({ error: "A planilha não possui abas válidas." });
+      }
       const sheet = workbook.Sheets[sheetName];
-      const data = xlsx.utils.sheet_to_json(sheet);
+      const rawData = xlsx.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+        defval: "",
+      });
+
+      const linhasPreenchidas = rawData
+        .map((row, idx) => ({ row, rowIndex: idx + 2 }))
+        .filter(({ row }) =>
+          Object.values(row).some(
+            (v) => v !== undefined && v !== null && String(v).trim() !== ""
+          )
+        );
+
+      if (linhasPreenchidas.length === 0) {
+        return res.status(400).json({
+          error: "A planilha não contém linhas de dados para importar.",
+        });
+      }
 
       const unidadesExistentes = await prisma.unidadeEducacional.findMany();
-      const mapaUnidadesExistentes = new Map(
-        unidadesExistentes.map((u) => [u.codigo, u])
+      const mapaUnidadesPorCodigo = new Map(
+        unidadesExistentes.map((u) => [u.codigo.trim(), u])
+      );
+      const mapaUnidadesPorEmail = new Map(
+        unidadesExistentes.map((u) => [u.email.trim().toLowerCase(), u])
       );
 
-      for (const [index, row] of data.entries()) {
-        const rowIndex = index + 2;
+      const codigosNaPlanilha = new Map<string, number>();
+      const emailsNaPlanilha = new Map<string, number>();
+
+      for (const { row, rowIndex } of linhasPreenchidas) {
         const rowErrors: string[] = [];
-        const typedRow = row as PlanilhaUnidadeRow;
+        const typedRow = extrairLinhaUnidade(row);
 
         const {
           nome,
@@ -1796,41 +1973,83 @@ app.post(
           estudantesEja,
         } = typedRow;
 
-        if (!codigo || String(codigo).trim() === "") {
+        const codigoStr = codigo !== undefined && codigo !== null ? String(codigo).trim() : "";
+        const nomeStr = nome !== undefined && nome !== null ? String(nome).trim() : "";
+        const emailStr = email !== undefined && email !== null ? String(email).trim() : "";
+        const emailNorm = emailStr.toLowerCase();
+
+        if (!codigoStr) {
           rowErrors.push(
             "A coluna 'codigo' é obrigatória para criar ou atualizar."
           );
         }
-        if (!nome || String(nome).trim() === "") {
+        if (!nomeStr) {
           rowErrors.push("A coluna 'nome' é obrigatória.");
         }
-        if (!email || String(email).trim() === "") {
+        if (!emailStr) {
           rowErrors.push("A coluna 'email' é obrigatória.");
         }
+
+        if (codigoStr) {
+          const linhaAnterior = codigosNaPlanilha.get(codigoStr);
+          if (linhaAnterior !== undefined) {
+            rowErrors.push(
+              `O código '${codigoStr}' está duplicado na planilha (já informado na linha ${linhaAnterior}).`
+            );
+          } else {
+            codigosNaPlanilha.set(codigoStr, rowIndex);
+          }
+        }
+
+        if (emailNorm) {
+          const linhaAnterior = emailsNaPlanilha.get(emailNorm);
+          if (linhaAnterior !== undefined) {
+            rowErrors.push(
+              `O e-mail '${emailStr}' está duplicado na planilha (já informado na linha ${linhaAnterior}).`
+            );
+          } else {
+            emailsNaPlanilha.set(emailNorm, rowIndex);
+          }
+        }
+
+        const unidadeExistente = codigoStr
+          ? mapaUnidadesPorCodigo.get(codigoStr)
+          : undefined;
+
+        if (emailNorm) {
+          const donoDoEmail = mapaUnidadesPorEmail.get(emailNorm);
+          if (donoDoEmail && (!unidadeExistente || donoDoEmail.id !== unidadeExistente.id)) {
+            rowErrors.push(
+              `O e-mail '${emailStr}' já está em uso pela unidade '${donoDoEmail.nome}' (código ${donoDoEmail.codigo}).`
+            );
+          }
+        }
+
+        const ativoBool = parseAtivoUnidade(ativo, rowErrors);
+        const dadosDaPlanilha = {
+          nome: nomeStr,
+          email: emailStr,
+          telefone:
+            telefone !== undefined && telefone !== null && String(telefone).trim() !== ""
+              ? String(telefone).trim()
+              : null,
+          endereco:
+            endereco !== undefined && endereco !== null && String(endereco).trim() !== ""
+              ? String(endereco).trim()
+              : null,
+          ativo: ativoBool,
+          estudantesBercario: parseEstudantes(estudantesBercario, "estudantesBercario", rowErrors),
+          estudantesMaternal: parseEstudantes(estudantesMaternal, "estudantesMaternal", rowErrors),
+          estudantesPreEscola: parseEstudantes(estudantesPreEscola, "estudantesPreEscola", rowErrors),
+          estudantesRegular: parseEstudantes(estudantesRegular, "estudantesRegular", rowErrors),
+          estudantesIntegral: parseEstudantes(estudantesIntegral, "estudantesIntegral", rowErrors),
+          estudantesEja: parseEstudantes(estudantesEja, "estudantesEja", rowErrors),
+        };
 
         if (rowErrors.length > 0) {
           errors.push({ row: rowIndex, messages: rowErrors });
           continue;
         }
-
-        const codigoStr = String(codigo!).trim();
-        const dadosDaPlanilha = {
-          nome: String(nome!).trim(),
-          email: String(email!).trim(),
-          telefone: telefone ? String(telefone) : null,
-          endereco: endereco ? String(endereco) : null,
-          ativo:
-            String(ativo).toLowerCase() === "sim" ||
-            String(ativo).toLowerCase() === "true",
-          estudantesBercario: Number(estudantesBercario) || 0,
-          estudantesMaternal: Number(estudantesMaternal) || 0,
-          estudantesPreEscola: Number(estudantesPreEscola) || 0,
-          estudantesRegular: Number(estudantesRegular) || 0,
-          estudantesIntegral: Number(estudantesIntegral) || 0,
-          estudantesEja: Number(estudantesEja) || 0,
-        };
-
-        const unidadeExistente = mapaUnidadesExistentes.get(codigoStr);
 
         if (unidadeExistente) {
           transacoesPrisma.push(
@@ -1877,13 +2096,18 @@ app.post(
       }
 
       res.status(201).json({
-        message: "Importação concluída com sucesso!",
+        message: `Importação concluída: ${unidadesCriadas} criada(s) e ${unidadesAtualizadas} atualizada(s).`,
         details: {
           criadas: unidadesCriadas,
           atualizadas: unidadesAtualizadas,
         },
       });
     } catch (error: unknown) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        return res.status(409).json({
+          error: `Conflito de unicidade ao importar unidades (campo: ${error.meta?.target}). Verifique códigos e e-mails duplicados.`,
+        });
+      }
       console.error("Erro ao importar unidades:", error);
       const message =
         error instanceof Error ? error.message : "Erro desconhecido.";

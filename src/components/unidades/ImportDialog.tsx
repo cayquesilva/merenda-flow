@@ -27,11 +27,20 @@ interface ImportDialogProps {
 export function ImportDialog({ onSuccess }: ImportDialogProps) {
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [importErrors, setImportErrors] = useState<
     { row: number; messages: string[] }[]
   >([]);
   const { toast } = useToast();
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) {
+      setSelectedFile(null);
+      setImportErrors([]);
+    }
+  };
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     if (event.target.files) {
@@ -40,14 +49,64 @@ export function ImportDialog({ onSuccess }: ImportDialogProps) {
     }
   };
 
-  const handleDownloadTemplate = () => {
-    // A URL aponta para um arquivo que você deve adicionar à sua pasta `public`
-    const link = document.createElement("a");
-    link.href = "/template_unidades.xlsx";
-    link.setAttribute("download", "template_unidades.xlsx");
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleDownloadTemplate = async () => {
+    const token = localStorage.getItem("token");
+    if (!token) {
+      toast({
+        title: "Erro de Autenticação",
+        description:
+          "Seu token de usuário não foi encontrado. Por favor, faça login novamente.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsDownloadingTemplate(true);
+    try {
+      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3001";
+      const response = await fetch(`${apiUrl}/api/unidades/template`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!response.ok) {
+        let errorMsg = "Falha ao gerar a planilha modelo.";
+        try {
+          const errData = await response.json();
+          if (errData?.error) errorMsg = errData.error;
+        } catch {
+          // resposta sem JSON
+        }
+        throw new Error(errorMsg);
+      }
+
+      const contentType = response.headers.get("content-type") || "";
+      if (contentType.includes("text/html")) {
+        throw new Error(
+          "Resposta inválida do servidor ao baixar a planilha modelo."
+        );
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", "template_unidades.xlsx");
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      toast({
+        title: "Erro ao baixar modelo",
+        description:
+          error instanceof Error
+            ? error.message
+            : "Não foi possível baixar a planilha modelo.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsDownloadingTemplate(false);
+    }
   };
 
   const handleImport = async () => {
@@ -121,7 +180,7 @@ export function ImportDialog({ onSuccess }: ImportDialogProps) {
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button variant="outline">
           <Upload className="mr-2 h-4 w-4" />
@@ -141,17 +200,20 @@ export function ImportDialog({ onSuccess }: ImportDialogProps) {
           <div className="p-4 border rounded-md bg-muted/50 text-sm">
             <h4 className="font-semibold mb-2">Estrutura da Planilha</h4>
             <p className="text-muted-foreground mb-3">
-              O arquivo deve ser no formato .xlsx e a primeira linha deve conter
-              os cabeçalhos exatamente como listado abaixo (em minúsculas).
+              Use a planilha modelo no formato <code>.xlsx</code> (ou{" "}
+              <code>.csv</code>) com os cabeçalhos listados abaixo na primeira
+              linha. Unidades com <code>codigo</code> já cadastrado serão
+              atualizadas automaticamente.
             </p>
             <ul className="list-disc list-inside space-y-1 text-muted-foreground">
               <li>
-                <strong>Obrigatórios:</strong> <code>nome</code>,{" "}
-                <code>codigo</code>, <code>email</code>.
+                <strong>Obrigatórios:</strong> <code>codigo</code>,{" "}
+                <code>nome</code>, <code>email</code>.
               </li>
               <li>
                 <strong>Opcionais:</strong> <code>telefone</code>,{" "}
-                <code>endereco</code>, <code>ativo</code> (use 'Sim' ou 'Não'),{" "}
+                <code>endereco</code>, <code>ativo</code> (use &apos;Sim&apos;
+                ou &apos;Não&apos;; em branco = &apos;Sim&apos;),{" "}
                 <code>estudantesBercario</code>, <code>estudantesMaternal</code>
                 , <code>estudantesPreEscola</code>,{" "}
                 <code>estudantesRegular</code>, <code>estudantesIntegral</code>,{" "}
@@ -163,9 +225,16 @@ export function ImportDialog({ onSuccess }: ImportDialogProps) {
                 variant="secondary"
                 size="sm"
                 onClick={handleDownloadTemplate}
+                disabled={isDownloadingTemplate}
               >
-                <Download className="mr-2 h-4 w-4" />
-                Baixar Planilha Modelo
+                {isDownloadingTemplate ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="mr-2 h-4 w-4" />
+                )}
+                {isDownloadingTemplate
+                  ? "Gerando modelo..."
+                  : "Baixar Planilha Modelo"}
               </Button>
             </div>
           </div>
