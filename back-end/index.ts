@@ -7199,7 +7199,7 @@ app.post(
         </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(false));
 
       await browser.close();
@@ -7348,7 +7348,7 @@ app.post(
         </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(false));
 
       await browser.close();
@@ -7493,7 +7493,7 @@ app.post(
       </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(false));
 
       await browser.close();
@@ -7631,7 +7631,7 @@ app.post(
       </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(false));
 
       await browser.close();
@@ -7840,7 +7840,7 @@ app.post(
         </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(true));
 
       await browser.close();
@@ -8018,7 +8018,7 @@ app.post(
         </html>
     `;
 
-      await page.setContent(htmlContent, { waitUntil: "networkidle0" });
+      await page.setContent(htmlContent, { waitUntil: "load" });
       const pdfBuffer = await page.pdf(opcoesPdfRelatorio(true));
 
       await browser.close();
