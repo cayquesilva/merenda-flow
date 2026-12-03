@@ -25,6 +25,10 @@ services:
       DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/merenda"
       FRONTEND_URL: ${FRONTEND_URL}
       CHROME_BIN: /usr/bin/chromium-browser
+      # Obrigatório: sem ele o back-end não sobe (assina os tokens de login).
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET}
+      # Opcional: chave de cifra dos segredos no banco. Vazio = usa JWT_SECRET.
+      APP_SECRET: ${APP_SECRET:-}
     depends_on:
       - db
     networks:

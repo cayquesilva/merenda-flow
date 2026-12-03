@@ -43,7 +43,20 @@ app.use(express.json({ limit: "10mb" }));
 const storage = multer.memoryStorage();
 const upload = multer({ storage: storage });
 
-const JWT_SECRET = process.env.JWT_SECRET || "fallback-secret-key";
+// Assina e confere os tokens de login. Sem um segredo próprio, qualquer um que conheça o
+// código consegue forjar um token de administrador; por isso o servidor nem sobe sem ele.
+const JWT_SECRET = (process.env.JWT_SECRET ?? "").trim();
+{
+  const producao = process.env.NODE_ENV === "production";
+  const exemplo = JWT_SECRET === "troque-por-um-valor-aleatorio-longo";
+  if (!JWT_SECRET || (producao && (JWT_SECRET.length < 32 || exemplo))) {
+    console.error(
+      "[CONFIG] JWT_SECRET ausente ou fraco. Defina um valor aleatório de pelo menos 32 caracteres " +
+        "(node -e \"console.log(require('crypto').randomBytes(48).toString('hex'))\")."
+    );
+    process.exit(1);
+  }
+}
 
 // Estilo comum dos PDFs de relatório: fonte compacta, tabelas que quebram o texto dentro da
 // página (nada passa da margem), cabeçalho da tabela repetido a cada página e linhas que
@@ -144,7 +157,7 @@ const authenticateToken = async (
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }) as JwtPayload;
     if (!decoded || typeof decoded !== "object" || !decoded.userId) {
       return res.status(403).json({ error: "Token inválido" });
     }
@@ -200,7 +213,7 @@ const optionalAuthenticateToken = async (
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }) as JwtPayload;
     if (decoded && typeof decoded === "object" && decoded.userId) {
       const { userId, categoria, nome } = decoded;
       req.userId = userId;
