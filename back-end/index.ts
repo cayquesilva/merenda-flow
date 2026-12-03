@@ -270,8 +270,8 @@ interface DadosAtualizacaoUsuario {
 }
 // --- ROTAS DE AUTENTICAÇÃO ---
 
-// Até 10 falhas por IP e por e-mail a cada 15 minutos; depois, 429 até a janela passar.
-const limiteLogin = criarLimiteLogin({ maxTentativas: 10, janelaMs: 15 * 60_000 });
+// Até 10 falhas por e-mail e 50 por IP a cada 15 minutos; depois, 429 até a janela passar.
+const limiteLogin = criarLimiteLogin({ maxPorEmail: 10, maxPorIp: 50, janelaMs: 15 * 60_000 });
 // Mesma resposta para e-mail inexistente, conta inativa e senha errada: não revela quem tem conta.
 const CREDENCIAIS_INVALIDAS = "E-mail ou senha inválidos.";
 const HASH_FICTICIO = bcrypt.hashSync("sem-usuario", 10);

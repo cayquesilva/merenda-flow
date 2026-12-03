@@ -297,9 +297,11 @@ export function criarPortaoDeAcesso(authenticateToken: RequestHandler): RequestH
   };
 }
 
-// Limite de tentativas de login por IP e por e-mail, em memória.
+// Limite de tentativas de login por e-mail e por IP, em memória.
+// O limite por IP é mais alto: escolas e secretarias saem para a internet por um IP só,
+// e um usuário errando a senha não pode travar o login de todos ali.
 // Com mais de uma réplica cada uma conta à parte (o limite efetivo multiplica).
-export function criarLimiteLogin({ maxTentativas = 10, janelaMs = 15 * 60_000 } = {}) {
+export function criarLimiteLogin({ maxPorEmail = 10, maxPorIp = 50, janelaMs = 15 * 60_000 } = {}) {
   const falhas = new Map<string, number[]>();
   const recentes = (chave: string, agora: number) =>
     (falhas.get(chave) ?? []).filter((t) => agora - t < janelaMs);
@@ -311,7 +313,8 @@ export function criarLimiteLogin({ maxTentativas = 10, janelaMs = 15 * 60_000 } 
 
   const bloquear: RequestHandler = (req, res, next) => {
     const agora = Date.now();
-    const excedida = chaves(req).find((c) => recentes(c, agora).length >= maxTentativas);
+    const limite = (c: string) => (c.startsWith("ip:") ? maxPorIp : maxPorEmail);
+    const excedida = chaves(req).find((c) => recentes(c, agora).length >= limite(c));
     if (excedida) {
       const maisAntiga = Math.min(...recentes(excedida, agora));
       const segundos = Math.ceil((maisAntiga + janelaMs - agora) / 1000);
