@@ -17,7 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { Plus, Edit, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import InputMask from "react-input-mask";
-import { unmask } from "@/lib/utils";
+import { normalizarCNPJ, unmask } from "@/lib/utils";
 
 // NOVO: O tipo pode ser importado da página pai ou definido aqui.
 interface Fornecedor {
@@ -88,7 +88,7 @@ export function FornecedorDialog({
 
     const payload = {
       ...formData,
-      cnpj: unmask(formData.cnpj),
+      cnpj: normalizarCNPJ(formData.cnpj),
       telefone: unmask(formData.telefone),
     };
 
@@ -201,11 +201,12 @@ export function FornecedorDialog({
             </div>
             <div>
               <Label htmlFor="cnpj">CNPJ *</Label>
+              {/* "*" aceita letra ou número: CNPJ alfanumérico da Receita (jul/2026). */}
               <InputMask
-                mask="99.999.999/9999-99"
+                mask="**.***.***/****-99"
                 value={formData.cnpj}
                 onChange={(e) =>
-                  setFormData({ ...formData, cnpj: e.target.value })
+                  setFormData({ ...formData, cnpj: e.target.value.toUpperCase() })
                 }
                 disabled={isSubmitting}
               >

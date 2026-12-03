@@ -15,17 +15,22 @@ export function unmask(value: string | null | undefined): string {
 }
 
 /**
- * Formata uma string de CNPJ.
+ * CNPJ sem pontuação e em maiúsculas. Mantém as letras do CNPJ alfanumérico
+ * (Receita Federal, a partir de julho de 2026).
+ */
+export function normalizarCNPJ(cnpj: string | null | undefined): string {
+  return (cnpj ?? "").toUpperCase().replace(/[^0-9A-Z]/g, "");
+}
+
+/**
+ * Formata uma string de CNPJ, numérico ou alfanumérico.
  * @param cnpj A string de CNPJ (com ou sem máscara)
- * @returns O CNPJ formatado (ex: "12.345.678/0001-90") ou a string original se inválida.
+ * @returns O CNPJ formatado (ex: "12.345.678/0001-90" ou "12.ABC.345/01DE-35") ou a string original se inválida.
  */
 export function formatCNPJ(cnpj: string | null | undefined): string {
-  const cleaned = unmask(cnpj);
-  if (cleaned.length !== 14) return cnpj || "";
-  return cleaned.replace(
-    /(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/,
-    "$1.$2.$3/$4-$5"
-  );
+  const cleaned = normalizarCNPJ(cnpj);
+  if (!/^[0-9A-Z]{12}\d{2}$/.test(cleaned)) return cnpj || "";
+  return cleaned.replace(/(.{2})(.{3})(.{3})(.{4})(.{2})/, "$1.$2.$3/$4-$5");
 }
 
 /**
