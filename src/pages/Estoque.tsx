@@ -66,6 +66,7 @@ import {
   Recibo as BaseRecibo,
 } from "@/types";
 import { useToast } from "@/hooks/use-toast";
+import { QRCodeImagem } from "@/components/QRCodeImagem";
 import { apiService } from "@/services/api";
 import { useAuth } from "@/contexts/AuthContext";
 import {
@@ -524,9 +525,6 @@ function QRCodeDialog({
 }: QRCodeDialogProps) {
   const frontendBaseUrl = window.location.origin;
   const qrcodeDataUrl = `${frontendBaseUrl}/saida-estoque-qrcode/${estoqueId}`;
-  const qrCodeImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
-    qrcodeDataUrl
-  )}`;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -548,8 +546,8 @@ function QRCodeDialog({
         </DialogHeader>
         <div className="flex justify-center p-4">
           <div className="p-3 bg-white rounded-xl border shadow-sm">
-            <img
-              src={qrCodeImageUrl}
+            <QRCodeImagem
+              valor={qrcodeDataUrl}
               alt={`QR Code para ${itemName}`}
               className="w-48 h-48 rounded"
             />

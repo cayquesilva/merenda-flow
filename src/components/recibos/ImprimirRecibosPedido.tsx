@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Loader2, Printer, FileText, AlertTriangle, ArrowLeft } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { QRCodeImagem, urlConfirmacaoRecibo } from "@/components/QRCodeImagem";
 import {
   Recibo as BaseRecibo,
   ItemRecibo,
@@ -447,8 +448,8 @@ export default function ImprimirRecibosPedido() {
                       <h3 className="font-semibold text-lg mb-2 text-black print:text-base">
                         QR Code do Recibo
                       </h3>
-                      <img
-                        src={reciboItem.qrcode}
+                      <QRCodeImagem
+                        valor={urlConfirmacaoRecibo(reciboItem.id)}
                         alt="QR Code do Recibo"
                         className="w-32 h-32 mx-auto bg-white p-1 border border-gray-300 rounded-lg print:w-24 print:h-24 print:border-0"
                       />

@@ -4384,9 +4384,9 @@ app.post("/api/recibos", async (req: Request, res: Response) => {
           process.env.FRONTEND_URL || "http://localhost:8080"
         }/confirmacao-recebimento/${reciboCriado.id}`;
 
-        const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
-          urlConfirmacao
-        )}`;
+        // O campo guarda o link que o QR abre; o front desenha a imagem
+        // (antes era um link do api.qrserver.com, serviço de terceiros).
+        const qrCodeUrl = urlConfirmacao;
 
         // 3.3 Atualizar recibo com o QR Code
         const reciboAtualizado = await tx.recibo.update({
@@ -5194,9 +5194,8 @@ app.post("/api/recibos/ajuste/:id", async (req: Request, res: Response) => {
       const urlConfirmacao = `${
         process.env.FRONTEND_URL || "http://localhost:8080"
       }/confirmacao-recebimento/${novoRecibo.id}`;
-      const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
-        urlConfirmacao
-      )}`;
+      // O campo guarda o link que o QR abre; o front desenha a imagem.
+      const qrCodeUrl = urlConfirmacao;
 
       const reciboFinal = await tx.recibo.update({
         where: { id: novoRecibo.id },
