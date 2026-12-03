@@ -686,6 +686,8 @@ model Configuracao {
   openaiKeyEnc     String? @map("openai_key_enc")
   openaiKeyFinal   String? @map("openai_key_final")
   assistenteModelo String  @default("gpt-4o-mini") @map("assistente_modelo")
+  // Liga/desliga o assistente para os usuários (página de Integrações, só administrador).
+  assistenteAtivo  Boolean @default(false) @map("assistente_ativo")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
   @@map("configuracoes")

@@ -17,6 +17,7 @@ import {
   BookOpen,
   Landmark,
   FileCheck2,
+  Plug,
   type LucideIcon,
 } from "lucide-react";
 
@@ -167,6 +168,12 @@ export const navigationItems: NavSection[] = [
         url: "/configuracoes",
         icon: Palette,
         module: "configuracoes",
+      },
+      {
+        title: "Integrações",
+        url: "/integracoes",
+        icon: Plug,
+        module: "integracoes",
       },
     ],
   },

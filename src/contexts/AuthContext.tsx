@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useCallback, useContext, useState, useEffect } from "react";
 import {
   User,
   USER_CATEGORIES,
@@ -17,6 +17,8 @@ interface AuthContextType {
   hasPermission: (module: ModuleName, action: ModuleAction) => boolean;
   canAccessModule: (module: ModuleName) => boolean;
   isLoading: boolean;
+  // Relê o que o administrador ligou em Integrações (ex.: assistente de voz).
+  atualizarIntegracoes: () => void;
 }
 
 const ADMIN_TOKEN_KEY = "admin_token";
@@ -36,6 +38,27 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // O assistente de voz só aparece depois de ativado em Integrações.
+  const [assistenteAtivo, setAssistenteAtivo] = useState(false);
+
+  const podeUsarAssistente = !!(
+    user && USER_CATEGORIES[user.categoria]?.permissions.assistente
+  );
+
+  const atualizarIntegracoes = useCallback(() => {
+    if (!podeUsarAssistente) {
+      setAssistenteAtivo(false);
+      return;
+    }
+    apiService
+      .getAssistenteStatus()
+      .then((r) => setAssistenteAtivo(!!r.ativo))
+      .catch(() => setAssistenteAtivo(false));
+  }, [podeUsarAssistente]);
+
+  useEffect(() => {
+    atualizarIntegracoes();
+  }, [atualizarIntegracoes, user?.id]);
 
   useEffect(() => {
     const initAuth = async () => {
@@ -122,6 +145,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!user || !USER_CATEGORIES[user.categoria]) return false;
 
     const categoryPermissions = USER_CATEGORIES[user.categoria];
+    if (module === "assistente" && !assistenteAtivo) return false;
     return module in categoryPermissions.permissions;
   };
 
@@ -137,6 +161,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         hasPermission,
         canAccessModule,
         isLoading,
+        atualizarIntegracoes,
       }}
     >
       {children}

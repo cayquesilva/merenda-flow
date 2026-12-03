@@ -7,6 +7,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { BrandingProvider } from "./contexts/BrandingContext";
 import Configuracoes from "./pages/Configuracoes";
+import Integracoes from "./pages/Integracoes";
 import Assistente from "./pages/Assistente";
 import Auditoria from "./pages/Auditoria";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -326,6 +327,14 @@ function AppContent() {
           element={
             <ProtectedRoute module="configuracoes">
               <Configuracoes />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/integracoes"
+          element={
+            <ProtectedRoute module="integracoes">
+              <Integracoes />
             </ProtectedRoute>
           }
         />

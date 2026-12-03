@@ -188,6 +188,7 @@ class ApiService {
     openaiApiKey?: string;
     removerChave?: boolean;
     modelo?: string;
+    ativo?: boolean;
   }) {
     return this.request("/api/configuracoes/assistente", {
       method: "PUT",
