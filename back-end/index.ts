@@ -24,6 +24,7 @@ import {
   devolverSaldoNaoEntregue,
 } from "./financeiro";
 import { registrarOfficeHealth } from "./health";
+import { criarPortaoDeAcesso } from "./permissoes";
 
 dotenv.config();
 
@@ -149,6 +150,9 @@ const authenticateToken = async (
   res: Response,
   next: NextFunction
 ) => {
+  // O portão da API já autenticou esta requisição.
+  if (req.user) return next();
+
   const authHeader = req.headers["authorization"];
   const token = authHeader && authHeader.split(" ")[1];
 
@@ -237,6 +241,14 @@ const optionalAuthenticateToken = async (
 
   return next();
 };
+
+// Toda rota de /api exige login e permissão do perfil (matriz em permissoes.ts),
+// menos o login e a marca da tela de login. Vale também para as rotas registradas
+// depois em assistente.ts, financeiro.ts e auditoria.ts.
+app.use(
+  "/api",
+  criarPortaoDeAcesso(authenticateToken as unknown as RequestHandler)
+);
 
 interface DadosAtualizacaoUsuario {
   nome?: string;
