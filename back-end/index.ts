@@ -24,7 +24,7 @@ import {
   devolverSaldoNaoEntregue,
 } from "./financeiro";
 import { registrarOfficeHealth } from "./health";
-import { criarPortaoDeAcesso } from "./permissoes";
+import { criarPortaoDeAcesso, criarLimiteLogin } from "./permissoes";
 
 dotenv.config();
 
@@ -270,13 +270,24 @@ interface DadosAtualizacaoUsuario {
 }
 // --- ROTAS DE AUTENTICAÇÃO ---
 
+// Até 10 falhas por IP e por e-mail a cada 15 minutos; depois, 429 até a janela passar.
+const limiteLogin = criarLimiteLogin({ maxTentativas: 10, janelaMs: 15 * 60_000 });
+// Mesma resposta para e-mail inexistente, conta inativa e senha errada: não revela quem tem conta.
+const CREDENCIAIS_INVALIDAS = "E-mail ou senha inválidos.";
+const HASH_FICTICIO = bcrypt.hashSync("sem-usuario", 10);
+
 // Login
-app.post("/api/auth/login", async (req: Request, res: Response) => {
-  const { email, senha } = req.body;
+app.post("/api/auth/login", limiteLogin.bloquear, async (req: Request, res: Response) => {
+  const { email, senha } = req.body ?? {};
+
+  // Texto puro: um objeto aqui viraria filtro do Prisma ({ contains: ... }).
+  if (typeof email !== "string" || typeof senha !== "string" || !email || !senha) {
+    return res.status(400).json({ error: "Informe e-mail e senha." });
+  }
 
   try {
     const usuario = await prisma.usuario.findUnique({
-      where: { email },
+      where: { email: email.trim() },
       include: {
         unidadesEducacionais: {
           select: { id: true, nome: true },
@@ -285,18 +296,16 @@ app.post("/api/auth/login", async (req: Request, res: Response) => {
       },
     });
 
-    if (!usuario || !usuario.ativo) {
-      return res
-        .status(401)
-        .json({ error: "Credenciais inválidas, User Inativo" });
+    // Compara mesmo sem usuário, para o tempo de resposta não denunciar e-mails cadastrados.
+    const senhaValida = await bcrypt.compare(
+      senha,
+      usuario?.senha ?? HASH_FICTICIO
+    );
+    if (!usuario || !usuario.ativo || !senhaValida) {
+      limiteLogin.registrarFalha(req);
+      return res.status(401).json({ error: CREDENCIAIS_INVALIDAS });
     }
-
-    const senhaValida = await bcrypt.compare(senha, usuario.senha);
-    if (!senhaValida) {
-      return res
-        .status(401)
-        .json({ error: "Credenciais inválidas, Senha Inválida" });
-    }
+    limiteLogin.limpar(req);
 
     const token = jwt.sign(
       {

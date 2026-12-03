@@ -67,8 +67,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       return true;
     } catch (error) {
+      // A mensagem do servidor (credenciais inválidas, excesso de tentativas) vai para a tela.
       console.error("Erro no login:", error);
-      return false;
+      throw error;
     } finally {
       setIsLoading(false);
     }
