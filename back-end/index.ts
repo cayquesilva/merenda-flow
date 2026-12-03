@@ -7060,7 +7060,9 @@ app.post(
 
       // Busca os dados do relatório a partir da rota de dados existente
       const reportDataResponse = await fetch(
-        `${backendUrl}/api/relatorios/consolidado-pedidos-data/${contratoId}`
+        `${backendUrl}/api/relatorios/consolidado-pedidos-data/${contratoId}`,
+        // A API exige login: repassa o token de quem pediu o PDF.
+        { headers: { Authorization: req.headers.authorization ?? "" } }
       );
       if (!reportDataResponse.ok) {
         throw new Error("Falha ao buscar dados do relatório.");
@@ -7274,7 +7276,9 @@ app.post(
       );
 
       const reportDataResponse = await fetch(
-        `${backendUrl}/api/relatorios/entregas?${params}`
+        `${backendUrl}/api/relatorios/entregas?${params}`,
+        // A API exige login: repassa o token de quem pediu o PDF.
+        { headers: { Authorization: req.headers.authorization ?? "" } }
       );
       if (!reportDataResponse.ok) {
         throw new Error("Falha ao buscar dados do relatório.");
@@ -7388,7 +7392,9 @@ app.post(
         throw new Error("Variável BACKEND_URL não definida no ambiente.");
       }
       const reportDataResponse = await fetch(
-        `${backendUrl}/api/relatorios/conformidade?${params}`
+        `${backendUrl}/api/relatorios/conformidade?${params}`,
+        // A API exige login: repassa o token de quem pediu o PDF.
+        { headers: { Authorization: req.headers.authorization ?? "" } }
       );
       if (!reportDataResponse.ok) {
         throw new Error("Falha ao buscar dados do relatório.");
@@ -7529,7 +7535,9 @@ app.post(
       const backendUrl = process.env.BACKEND_URL || "http://localhost:3001";
 
       const reportDataResponse = await fetch(
-        `${backendUrl}/api/relatorios/gastos-fornecedor?${params}`
+        `${backendUrl}/api/relatorios/gastos-fornecedor?${params}`,
+        // A API exige login: repassa o token de quem pediu o PDF.
+        { headers: { Authorization: req.headers.authorization ?? "" } }
       );
       if (!reportDataResponse.ok) {
         throw new Error("Falha ao buscar dados do relatório.");
