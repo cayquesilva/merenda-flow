@@ -17,7 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { Plus, Edit, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import InputMask from "react-input-mask";
-import { normalizarCNPJ, unmask } from "@/lib/utils";
+import { formatarCpfCnpjInput, formatCpfCnpj, normalizarCNPJ, unmask } from "@/lib/utils";
 
 // NOVO: O tipo pode ser importado da página pai ou definido aqui.
 interface Fornecedor {
@@ -60,7 +60,7 @@ export function FornecedorDialog({
     if (isEdicao && fornecedor) {
       setFormData({
         nome: fornecedor.nome || "",
-        cnpj: fornecedor.cnpj || "",
+        cnpj: formatCpfCnpj(fornecedor.cnpj || ""),
         telefone: fornecedor.telefone || "",
         email: fornecedor.email || "",
         endereco: fornecedor.endereco || "",
@@ -78,7 +78,7 @@ export function FornecedorDialog({
     ) {
       toast({
         title: "Erro de Validação",
-        description: "Os campos Nome, CNPJ e Email são obrigatórios.",
+        description: "Os campos Nome, CPF/CNPJ e Email são obrigatórios.",
         variant: "destructive",
       });
       return;
@@ -142,7 +142,7 @@ export function FornecedorDialog({
   const resetForm = () => {
     setFormData({
       nome: fornecedor?.nome || "",
-      cnpj: fornecedor?.cnpj || "",
+      cnpj: formatCpfCnpj(fornecedor?.cnpj || ""),
       telefone: fornecedor?.telefone || "",
       email: fornecedor?.email || "",
       endereco: fornecedor?.endereco || "",
@@ -200,24 +200,21 @@ export function FornecedorDialog({
               />
             </div>
             <div>
-              <Label htmlFor="cnpj">CNPJ *</Label>
-              {/* "*" aceita letra ou número: CNPJ alfanumérico da Receita (jul/2026). */}
-              <InputMask
-                mask="**.***.***/****-99"
+              <Label htmlFor="cnpj">CPF/CNPJ *</Label>
+              {/* Máscara dinâmica: CPF (11 dígitos) ou CNPJ (numérico/alfanumérico de 14 caracteres). */}
+              <Input
+                id="cnpj"
                 value={formData.cnpj}
                 onChange={(e) =>
-                  setFormData({ ...formData, cnpj: e.target.value.toUpperCase() })
+                  setFormData({
+                    ...formData,
+                    cnpj: formatarCpfCnpjInput(e.target.value),
+                  })
                 }
                 disabled={isSubmitting}
-              >
-                {(inputProps: React.ComponentProps<"input">) => (
-                  <Input
-                    {...inputProps}
-                    id="cnpj"
-                    placeholder="00.000.000/0000-00"
-                  />
-                )}
-              </InputMask>
+                maxLength={18}
+                placeholder="000.000.000-00 ou 00.000.000/0000-00"
+              />
             </div>
           </div>
 

@@ -217,7 +217,7 @@ export function ImportXlsxDialog({ onSuccess }: ImportXlsxDialogProps) {
             <ul className="list-disc list-inside space-y-1 text-muted-foreground">
               <li>
                 <strong>Obrigatórios:</strong> <code>ContratoNumero</code>,{" "}
-                <code>FornecedorCNPJ</code>.
+                <code>FornecedorCNPJ</code> (CPF ou CNPJ).
               </li>
               <li>
                 <strong>Para cada item:</strong> <code>ItemNome</code>,{" "}

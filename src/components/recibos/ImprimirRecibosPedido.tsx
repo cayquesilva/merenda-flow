@@ -12,6 +12,7 @@ import { Loader2, Printer, FileText, AlertTriangle, ArrowLeft } from "lucide-rea
 import { useToast } from "@/hooks/use-toast";
 import { QRCodeImagem, urlConfirmacaoRecibo } from "@/components/QRCodeImagem";
 import { estilosDaPagina } from "@/lib/impressao";
+import { formatCpfCnpj } from "@/lib/utils";
 import {
   Recibo as BaseRecibo,
   ItemRecibo,
@@ -352,8 +353,8 @@ export default function ImprimirRecibosPedido() {
                         {reciboItem.pedido.contrato.fornecedor.nome}
                       </p>
                       <p className="text-sm text-black print:text-xs">
-                        <strong>CNPJ:</strong>{" "}
-                        {reciboItem.pedido.contrato.fornecedor.cnpj}
+                        <strong>CPF/CNPJ:</strong>{" "}
+                        {formatCpfCnpj(reciboItem.pedido.contrato.fornecedor.cnpj)}
                       </p>
                     </div>
                     <div>

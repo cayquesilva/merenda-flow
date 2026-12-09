@@ -2,13 +2,32 @@
 // Validação de dados de cadastro recebidos pela API.
 // ===================================================================
 
-// CNPJ sem pontuação e em maiúsculas. Aceita o formato numérico e o
-// alfanumérico (Receita Federal, a partir de julho de 2026): as 12 primeiras
-// posições podem ter letras, os 2 dígitos verificadores são sempre números.
+// CPF/CNPJ sem pontuação e em maiúsculas. Aceita CPF (11 dígitos), CNPJ numérico
+// e CNPJ alfanumérico (Receita Federal, a partir de julho de 2026): as 12
+// primeiras posições podem ter letras, os 2 dígitos verificadores são números.
 // Planilhas costumam perder os zeros à esquerda de CNPJ numérico; eles voltam.
 export function normalizarCNPJ(valor: unknown): string {
   const limpo = String(valor ?? "").toUpperCase().replace(/[^0-9A-Z]/g, "");
   return /^\d{1,13}$/.test(limpo) && limpo.length >= 12 ? limpo.padStart(14, "0") : limpo;
+}
+
+export function cpfValido(valor: unknown): boolean {
+  const cpf = normalizarCNPJ(valor);
+  if (!/^\d{11}$/.test(cpf)) return false;
+  if (/^(\d)\1{10}$/.test(cpf)) return false;
+
+  const digito = (base: string, pesoInicial: number) => {
+    let soma = 0;
+    for (let i = 0; i < base.length; i++) {
+      soma += Number(base[i]) * (pesoInicial - i);
+    }
+    const resto = soma % 11;
+    return resto < 2 ? 0 : 11 - resto;
+  };
+
+  const d1 = digito(cpf.slice(0, 9), 10);
+  const d2 = digito(cpf.slice(0, 9) + d1, 11);
+  return cpf.endsWith(`${d1}${d2}`);
 }
 
 // Dígitos verificadores pelo módulo 11. Cada caractere vale o código ASCII
@@ -32,6 +51,10 @@ export function cnpjValido(valor: unknown): boolean {
   const d1 = digito(cnpj.slice(0, 12));
   const d2 = digito(cnpj.slice(0, 12) + d1);
   return cnpj.endsWith(`${d1}${d2}`);
+}
+
+export function cpfOuCnpjValido(valor: unknown): boolean {
+  return cpfValido(valor) || cnpjValido(valor);
 }
 
 export class ErroValidacao extends Error {}
@@ -77,10 +100,10 @@ export function dadosFornecedor(corpo: any, { edicao = false, cnpjAtual }: { edi
   });
 
   if (b.cnpj !== undefined || !edicao) {
-    const cnpj = normalizarCNPJ(texto(b.cnpj, "o CNPJ", true));
+    const cnpj = normalizarCNPJ(texto(b.cnpj, "o CPF/CNPJ", true));
     const mudou = !cnpjAtual || normalizarCNPJ(cnpjAtual) !== cnpj;
     if (mudou) {
-      if (!cnpjValido(cnpj)) throw new ErroValidacao("CNPJ inválido. Confira os números.");
+      if (!cpfOuCnpjValido(cnpj)) throw new ErroValidacao("CPF/CNPJ inválido. Confira os números.");
       dados.cnpj = cnpj;
     }
   }

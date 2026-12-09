@@ -42,6 +42,7 @@ import { ImportXlsxDialog } from "@/components/contratos/ImportXlsxDialog"; // N
 // Importar a interface Contrato do seu arquivo de tipos
 import { Contrato } from "@/types";
 import { useToast } from "@/hooks/use-toast";
+import { formatCpfCnpj } from "@/lib/utils";
 
 // COMENTÁRIO: Nova interface para refletir a estrutura de dados retornada pela API /api/contratos
 // Esta interface estende a interface base Contrato, mas sobrescreve 'fornecedor' e adiciona '_count'.
@@ -402,7 +403,7 @@ export default function Contratos() {
                       {selectedContrato.fornecedor.nome}
                     </p>
                     <p>
-                      <strong>CNPJ:</strong> {selectedContrato.fornecedor.cnpj}
+                      <strong>CPF/CNPJ:</strong> {formatCpfCnpj(selectedContrato.fornecedor.cnpj)}
                     </p>
                     <p>
                       <strong>Status:</strong>{" "}

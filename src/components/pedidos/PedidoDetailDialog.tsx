@@ -43,6 +43,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { GerarRecibosPedidoDialog } from "@/components/recibos/GerarRecibosPedidoDialog";
 import { PdfRecibosPedidoDialog } from "@/components/recibos/PdfRecibosPedidoDialog";
 import { escaparHtml } from "@/lib/html";
+import { formatCpfCnpj } from "@/lib/utils";
 
 const STATUS_RECIBO: Record<string, string> = {
   pendente: "Pendente",
@@ -452,8 +453,8 @@ export function PedidoDetailDialog({
                   <span>${escaparHtml(pedido.contrato.fornecedor.nome)}</span>
                 </div>
                 <div class="info-row">
-                  <span class="info-label">CNPJ:</span>
-                  <span>${escaparHtml(pedido.contrato.fornecedor.cnpj)}</span>
+                  <span class="info-label">CPF/CNPJ:</span>
+                  <span>${escaparHtml(formatCpfCnpj(pedido.contrato.fornecedor.cnpj))}</span>
                 </div>
                 <div class="info-row">
                   <span class="info-label">Total de Lançamentos:</span>
@@ -597,9 +598,9 @@ export function PedidoDetailDialog({
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-muted-foreground">CNPJ:</span>
+                      <span className="text-muted-foreground">CPF/CNPJ:</span>
                       <span className="font-mono text-xs">
-                        {pedido.contrato.fornecedor.cnpj}
+                        {formatCpfCnpj(pedido.contrato.fornecedor.cnpj)}
                       </span>
                     </div>
                     <div className="flex justify-between">

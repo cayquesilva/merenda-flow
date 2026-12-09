@@ -46,6 +46,7 @@ import {
 import React, { useEffect, useState, useCallback } from "react";
 import { AjustarRecebimentoDialog } from "@/components/recibos/AjustarRecebimentoDialog";
 import { useAuth } from "@/contexts/AuthContext";
+import { formatCpfCnpj } from "@/lib/utils";
 import { QRCodeImagem, gerarQRCode, urlConfirmacaoRecibo } from "@/components/QRCodeImagem";
 import {
   Tooltip,
@@ -376,9 +377,9 @@ export function ReciboDetailDialog({ reciboId }: ReciboDetailDialogProps) {
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-muted-foreground">CNPJ:</span>
+                      <span className="text-muted-foreground">CPF/CNPJ:</span>
                       <span className="font-mono">
-                        {recibo.pedido.contrato.fornecedor.cnpj}
+                        {formatCpfCnpj(recibo.pedido.contrato.fornecedor.cnpj)}
                       </span>
                     </div>
                     {user?.categoria !== "comissao_recebimento" && (

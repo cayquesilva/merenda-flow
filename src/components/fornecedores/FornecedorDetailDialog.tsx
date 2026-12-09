@@ -20,7 +20,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { Link } from "react-router-dom";
-import { formatCNPJ, formatTelefone } from "@/lib/utils";
+import { formatCpfCnpj, formatTelefone } from "@/lib/utils";
 
 // Tipagem para os dados completos do fornecedor, incluindo contratos
 interface Contrato {
@@ -147,8 +147,8 @@ export function FornecedorDetailDialog({ fornecedorId }: FornecedorDetailDialogP
                  <p className="font-semibold">{fornecedor.nome}</p>
                </div>
                 <div>
-                    <Label>CNPJ</Label>
-                    <p className="font-mono">{formatCNPJ(fornecedor.cnpj)}</p>
+                    <Label>CPF/CNPJ</Label>
+                    <p className="font-mono">{formatCpfCnpj(fornecedor.cnpj)}</p>
                 </div>
                 <div>
                     <Label>Email</Label>

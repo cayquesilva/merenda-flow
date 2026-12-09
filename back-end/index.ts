@@ -26,7 +26,7 @@ import {
 } from "./financeiro";
 import { registrarOfficeHealth } from "./health";
 import { criarPortaoDeAcesso, criarLimiteLogin, rotaPublica } from "./permissoes";
-import { dadosFornecedor, dadosPercapita, ErroValidacao, cnpjValido, normalizarCNPJ } from "./validacao";
+import { dadosFornecedor, dadosPercapita, ErroValidacao, cpfOuCnpjValido, normalizarCNPJ } from "./validacao";
 
 dotenv.config();
 
@@ -939,14 +939,17 @@ app.delete(
 // COMENTÁRIO: Lista todos os fornecedores.
 app.get("/api/fornecedores", async (req: Request, res: Response) => {
   const { q } = req.query;
+  const qStr = typeof q === "string" ? q.trim() : "";
+  const qDoc = qStr ? normalizarCNPJ(qStr) : "";
   try {
     const fornecedores = await prisma.fornecedor.findMany({
-      where: q
+      where: qStr
         ? {
             OR: [
-              { nome: { contains: q as string, mode: "insensitive" } },
-              { cnpj: { contains: q as string } },
-              { email: { contains: q as string, mode: "insensitive" } },
+              { nome: { contains: qStr, mode: "insensitive" } },
+              { cnpj: { contains: qStr, mode: "insensitive" } },
+              ...(qDoc ? [{ cnpj: { contains: qDoc, mode: "insensitive" as const } }] : []),
+              { email: { contains: qStr, mode: "insensitive" } },
             ],
           }
         : {},
@@ -1240,7 +1243,11 @@ const MAPA_COLUNAS_CONTRATOS: Record<string, keyof PlanilhaContratoRow> = {
   valortotalcontrato: "ValorTotalContrato",
   valortotal: "ValorTotalContrato",
   fornecedorcnpj: "FornecedorCNPJ",
+  fornecedorcpfcnpj: "FornecedorCNPJ",
+  fornecedorcpf: "FornecedorCNPJ",
+  cpfcnpj: "FornecedorCNPJ",
   cnpj: "FornecedorCNPJ",
+  cpf: "FornecedorCNPJ",
   fornecedornome: "FornecedorNome",
   fornecedoremail: "FornecedorEmail",
   fornecedortelefone: "FornecedorTelefone",
@@ -1301,7 +1308,7 @@ app.get("/api/contratos/template", authenticateToken, async (_req: Request, res:
       ["DataInicio", "Opcional", "Data de início (AAAA-MM-DD ou DD/MM/AAAA). Padrão: 01/01 do ano atual. Ex.: 2026-01-15"],
       ["DataFim", "Opcional", "Data de término (AAAA-MM-DD ou DD/MM/AAAA). Padrão: 31/12 do ano da DataInicio. Ex.: 2026-12-31"],
       ["ValorTotalContrato", "Opcional", "Valor global do contrato. Se ficar em branco ou 0, será calculado automaticamente pela soma (Quantidade x Valor Unitário) dos itens."],
-      ["FornecedorCNPJ", "Obrigatório", "CNPJ válido do fornecedor (com ou sem pontuação). Ex.: 00.000.000/0001-91"],
+      ["FornecedorCNPJ", "Obrigatório", "CPF ou CNPJ válido do fornecedor (com ou sem pontuação). Aceita coluna FornecedorCNPJ ou CPF/CNPJ. Ex.: 000.000.000-00 ou 00.000.000/0001-91"],
       ["FornecedorNome", "Opcional*", "Razão social do fornecedor (recomendado ao cadastrar novo fornecedor)."],
       ["FornecedorEmail", "Opcional", "E-mail único do fornecedor. Se vazio ao criar um novo, será gerado um identificador provisório único."],
       ["FornecedorTelefone", "Opcional", "Telefone de contato do fornecedor. Ex.: (83) 99999-0000"],
@@ -1483,19 +1490,23 @@ app.post('/api/contratos/importar-dados', authenticateToken, upload.single('file
         r.ContratoNumero !== undefined && r.ContratoNumero !== null
           ? String(r.ContratoNumero).trim()
           : '';
+      const rawCnpj = r.FornecedorCNPJ;
       const cnpjBruto =
-        r.FornecedorCNPJ !== undefined && r.FornecedorCNPJ !== null
-          ? String(r.FornecedorCNPJ).trim()
+        rawCnpj !== undefined && rawCnpj !== null
+          ? String(rawCnpj).trim()
           : '';
-      const cnpj = normalizarCNPJ(cnpjBruto);
+      let cnpj = normalizarCNPJ(cnpjBruto);
+      if (typeof rawCnpj === 'number' && /^\d{9,10}$/.test(cnpj)) {
+        cnpj = cnpj.padStart(11, '0');
+      }
 
       if (!contratoNumero) {
         rowErrors.push("A coluna 'ContratoNumero' é obrigatória.");
       }
       if (!cnpjBruto) {
-        rowErrors.push("A coluna 'FornecedorCNPJ' é obrigatória.");
-      } else if (!cnpjValido(cnpjBruto)) {
-        rowErrors.push(`CNPJ inválido ('${cnpjBruto}').`);
+        rowErrors.push("A coluna 'FornecedorCNPJ' (CPF/CNPJ) é obrigatória.");
+      } else if (!cpfOuCnpjValido(cnpj)) {
+        rowErrors.push(`CPF/CNPJ inválido ('${cnpjBruto}').`);
       }
 
       const dataInicioParsed = parseDataPlanilha(r.DataInicio);
@@ -1551,7 +1562,7 @@ app.post('/api/contratos/importar-dados', authenticateToken, upload.single('file
           const donoNaPlanilha = emailsNaPlanilhaPorCnpj.get(emailLower);
           if (donoNaPlanilha && cnpj && donoNaPlanilha.cnpj !== cnpj) {
             rowErrors.push(
-              `O e-mail '${fornecedorEmail}' está duplicado para outro CNPJ (linha ${donoNaPlanilha.rowIndex}).`
+              `O e-mail '${fornecedorEmail}' está duplicado para outro CPF/CNPJ (linha ${donoNaPlanilha.rowIndex}).`
             );
           } else if (cnpj) {
             emailsNaPlanilhaPorCnpj.set(emailLower, { cnpj, rowIndex });

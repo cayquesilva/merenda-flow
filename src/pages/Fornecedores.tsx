@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/table";
 import { Search, Phone, Mail, MapPin, Loader2, Users } from "lucide-react";
 import { FornecedorDialog } from "@/components/fornecedores/FornecedorDialog";
-import { formatCNPJ, formatTelefone } from "@/lib/utils";
+import { formatCpfCnpj, formatTelefone } from "@/lib/utils";
 import { FornecedorDetailDialog } from "@/components/fornecedores/FornecedorDetailDialog";
 
 // NOVO: Definimos o tipo Fornecedor aqui, já que não vem mais do mock.
@@ -122,7 +122,7 @@ export default function Fornecedores() {
           <div className="flex items-center space-x-2">
             <Search className="h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="Buscar por nome, CNPJ ou email..."
+              placeholder="Buscar por nome, CPF/CNPJ ou email..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="max-w-sm"
@@ -161,7 +161,7 @@ export default function Fornecedores() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Nome</TableHead>
-                  <TableHead>CNPJ</TableHead>
+                  <TableHead>CPF/CNPJ</TableHead>
                   <TableHead>Contato</TableHead>
                   <TableHead>Endereço</TableHead>
                   <TableHead>Status</TableHead>
@@ -175,7 +175,7 @@ export default function Fornecedores() {
                       {fornecedor.nome}
                     </TableCell>
                     <TableCell className="font-mono text-sm">
-                      {formatCNPJ(fornecedor.cnpj)}
+                      {formatCpfCnpj(fornecedor.cnpj)}
                     </TableCell>
                     <TableCell>
                       <div className="space-y-1">

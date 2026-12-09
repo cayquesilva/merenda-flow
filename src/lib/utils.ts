@@ -15,7 +15,7 @@ export function unmask(value: string | null | undefined): string {
 }
 
 /**
- * CNPJ sem pontuação e em maiúsculas. Mantém as letras do CNPJ alfanumérico
+ * CPF/CNPJ sem pontuação e em maiúsculas. Mantém as letras do CNPJ alfanumérico
  * (Receita Federal, a partir de julho de 2026).
  */
 export function normalizarCNPJ(cnpj: string | null | undefined): string {
@@ -23,14 +23,54 @@ export function normalizarCNPJ(cnpj: string | null | undefined): string {
 }
 
 /**
- * Formata uma string de CNPJ, numérico ou alfanumérico.
- * @param cnpj A string de CNPJ (com ou sem máscara)
- * @returns O CNPJ formatado (ex: "12.345.678/0001-90" ou "12.ABC.345/01DE-35") ou a string original se inválida.
+ * Formata uma string de CPF (11 dígitos) ou CNPJ (14 caracteres, numérico ou alfanumérico).
+ * @param valor A string de CPF ou CNPJ (com ou sem máscara)
+ * @returns O documento formatado ou a string original se inválido.
  */
-export function formatCNPJ(cnpj: string | null | undefined): string {
-  const cleaned = normalizarCNPJ(cnpj);
-  if (!/^[0-9A-Z]{12}\d{2}$/.test(cleaned)) return cnpj || "";
-  return cleaned.replace(/(.{2})(.{3})(.{3})(.{4})(.{2})/, "$1.$2.$3/$4-$5");
+export function formatCpfCnpj(valor: string | null | undefined): string {
+  const cleaned = normalizarCNPJ(valor);
+  if (/^\d{11}$/.test(cleaned)) {
+    return cleaned.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
+  }
+  if (/^[0-9A-Z]{12}\d{2}$/.test(cleaned)) {
+    return cleaned.replace(/(.{2})(.{3})(.{3})(.{4})(.{2})/, "$1.$2.$3/$4-$5");
+  }
+  return valor || "";
+}
+
+export const formatCNPJ = formatCpfCnpj;
+
+/**
+ * Aplica máscara dinâmica de CPF (até 11 dígitos) ou CNPJ (12 a 14 caracteres) durante a digitação.
+ */
+export function formatarCpfCnpjInput(valor: string): string {
+  const cleaned = normalizarCNPJ(valor).slice(0, 14);
+  if (cleaned.length <= 11 && /^\d*$/.test(cleaned)) {
+    if (cleaned.length > 9) {
+      return `${cleaned.slice(0, 3)}.${cleaned.slice(3, 6)}.${cleaned.slice(6, 9)}-${cleaned.slice(9)}`;
+    }
+    if (cleaned.length > 6) {
+      return `${cleaned.slice(0, 3)}.${cleaned.slice(3, 6)}.${cleaned.slice(6)}`;
+    }
+    if (cleaned.length > 3) {
+      return `${cleaned.slice(0, 3)}.${cleaned.slice(3)}`;
+    }
+    return cleaned;
+  }
+
+  if (cleaned.length > 12) {
+    return `${cleaned.slice(0, 2)}.${cleaned.slice(2, 5)}.${cleaned.slice(5, 8)}/${cleaned.slice(8, 12)}-${cleaned.slice(12)}`;
+  }
+  if (cleaned.length > 8) {
+    return `${cleaned.slice(0, 2)}.${cleaned.slice(2, 5)}.${cleaned.slice(5, 8)}/${cleaned.slice(8)}`;
+  }
+  if (cleaned.length > 5) {
+    return `${cleaned.slice(0, 2)}.${cleaned.slice(2, 5)}.${cleaned.slice(5)}`;
+  }
+  if (cleaned.length > 2) {
+    return `${cleaned.slice(0, 2)}.${cleaned.slice(2)}`;
+  }
+  return cleaned;
 }
 
 /**
