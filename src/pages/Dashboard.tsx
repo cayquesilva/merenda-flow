@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { MetricCard } from "@/components/ui/metric-card";
 import {
   Card,
@@ -9,104 +10,69 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import {
-  FileText,
-  Users,
-  ShoppingCart,
-  AlertTriangle,
-  TrendingUp,
-  Calendar,
-  DollarSign,
-  Loader2,
-  Package, // Adicionado para o estado de carregamento
-} from "lucide-react";
-
-// Importando as interfaces dos seus tipos para tipagem precisa
-import { Contrato, Fornecedor, ItemContrato, UnidadeMedida } from "@/types";
 import { Button } from "@/components/ui/button";
+import {
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  DollarSign,
+  FileCheck2,
+  FileText,
+  Landmark,
+  Loader2,
+  Package,
+  RefreshCw,
+  School,
+  ShoppingCart,
+  TrendingUp,
+} from "lucide-react";
 import {
   DashboardUnidade,
   DashboardUnidadeData,
 } from "@/components/dashboard/DashboardUnidade";
-
-// Definindo as interfaces para os dados que vêm do backend
-interface DashboardMetrics {
-  totalContratos: number;
-  contratosAtivos: number;
-  totalFornecedores: number;
-  totalPedidos: number;
-  valorTotalContratos: number;
-  consolidacoesPendentes: number;
-  eficienciaEntrega: number;
-}
-
-// Item de empenho ativo com pouco saldo: saldoAtual/quantidadeOriginal são o
-// saldo e a quantidade empenhada.
-interface ItemComSaldoBaixo extends ItemContrato {
-  unidadeMedida: UnidadeMedida; // Incluindo a unidade de medida para exibição
-  empenho?: { numero: string; tipoUnidade: "creche" | "escola" };
-}
-
-// Corrigido: Usando Omit para sobrescrever a propriedade 'fornecedor'
-interface ContratoVencendo extends Omit<Contrato, "fornecedor"> {
-  fornecedor: { nome: string }; // Apenas o nome do fornecedor é necessário aqui
-}
-
-// Corrigido: Usando Omit para sobrescrever a propriedade 'fornecedor'
-interface ContratoRecente extends Omit<Contrato, "fornecedor"> {
-  fornecedor: { nome: string };
-  _count: { itens: number }; // Contagem de itens para exibir
-}
-
-interface DashboardData {
-  escopo?: "rede";
-  metrics: DashboardMetrics;
-  alerts: {
-    itensComSaldoBaixo: ItemComSaldoBaixo[];
-    contratosVencendo: ContratoVencendo[];
-  };
-  recentContracts: ContratoRecente[];
-}
+import { DashboardFinanceiroPanel } from "@/components/dashboard/DashboardFinanceiroPanel";
+import { DashboardInsightsPanel } from "@/components/dashboard/DashboardInsightsPanel";
+import { DashboardData } from "@/components/dashboard/types";
+import { formatarQtd, formatarReais } from "@/lib/financeiro";
 
 export default function Dashboard() {
-  // Perfis presos a unidades recebem outro formato (escopo "unidade").
   const [dashboardData, setDashboardData] = useState<
     DashboardData | DashboardUnidadeData | null
   >(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const fetchDashboardData = async () => {
-      setIsLoading(true);
-      setError(null);
-      try {
-        const response = await fetch(
-          `${
-            import.meta.env.VITE_API_URL || "http://localhost:3001"
-          }/api/dashboard-data`
+  const fetchDashboardData = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(
+        `${
+          import.meta.env.VITE_API_URL || "http://localhost:3001"
+        }/api/dashboard-data`
+      );
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(
+          errorData.error || "Falha ao carregar dados do dashboard."
         );
-        if (!response.ok) {
-          const errorData = await response.json();
-          throw new Error(
-            errorData.error || "Falha ao carregar dados do dashboard."
-          );
-        }
-        const data: DashboardData | DashboardUnidadeData = await response.json();
-        setDashboardData(data);
-      } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Ocorreu um erro ao carregar o dashboard."
-        );
-      } finally {
-        setIsLoading(false);
       }
-    };
-
-    fetchDashboardData();
+      const data: DashboardData | DashboardUnidadeData = await response.json();
+      setDashboardData(data);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Ocorreu um erro ao carregar o dashboard."
+      );
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
 
   if (isLoading) {
     return (
@@ -118,88 +84,155 @@ export default function Dashboard() {
 
   if (error) {
     return (
-      <div className="max-w-4xl mx-auto space-y-6 text-center p-4">
-        <AlertTriangle className="h-12 w-12 text-destructive mx-auto" />
+      <div className="mx-auto max-w-4xl space-y-6 p-4 text-center">
+        <AlertTriangle className="mx-auto h-12 w-12 text-destructive" />
         <h3 className="text-xl font-semibold">Erro ao Carregar Dashboard</h3>
         <p className="text-muted-foreground">{error}</p>
-        <Button onClick={() => window.location.reload()}>
-          Tentar Novamente
-        </Button>
+        <Button onClick={fetchDashboardData}>Tentar Novamente</Button>
       </div>
     );
   }
 
   if (!dashboardData) {
-    return null; // Ou um estado vazio / placeholder
+    return null;
   }
 
   if (dashboardData.escopo === "unidade") {
     return <DashboardUnidade data={dashboardData} />;
   }
 
-  const { metrics, alerts, recentContracts } = dashboardData;
+  const { metrics, financeiro, insights, alerts, recentContracts } =
+    dashboardData;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-3xl font-bold tracking-tight text-primary">
-          Dashboard
-        </h2>
-        <p className="text-muted-foreground">
-          Visão geral do sistema de gestão de contratos de merenda
-        </p>
+    <div className="space-y-8">
+      {/* Cabeçalho Executivo */}
+      <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
+        <div>
+          <h2 className="text-3xl font-bold tracking-tight text-primary">
+            Dashboard Executivo & Nutricional
+          </h2>
+          <p className="text-muted-foreground">
+            Visão consolidada de contratos, fichas QDD, empenhos, entregas e
+            ritmo de consumo da rede
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline" className="gap-1.5 py-1.5">
+            <School className="h-3.5 w-3.5" />
+            {metrics.totalUnidadesAtivas} unidades ({metrics.unidadesCreche}{" "}
+            creches · {metrics.unidadesEscola} escolas)
+          </Badge>
+          <Badge variant="secondary" className="py-1.5">
+            {metrics.totalEstudantes.toLocaleString("pt-BR")} estudantes (
+            {metrics.estudantesCreche.toLocaleString("pt-BR")} creche ·{" "}
+            {metrics.estudantesEscola.toLocaleString("pt-BR")} escola)
+          </Badge>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={fetchDashboardData}
+            disabled={isLoading}
+          >
+            <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+            Atualizar
+          </Button>
+        </div>
       </div>
 
-      {/* Métricas Principais */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+      {/* KPIs Principais: Contratos, Fichas, Empenhos e Operação */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <MetricCard
           title="Contratos Ativos"
           value={metrics.contratosAtivos}
-          description={`${metrics.totalContratos} contratos no total`}
+          description={`${metrics.totalContratos} no total · ${metrics.totalFornecedores} fornecedor(es) ativo(s)`}
           icon={FileText}
           variant="success"
         />
 
         <MetricCard
-          title="Fornecedores Ativos"
-          value={metrics.totalFornecedores}
-          description="Fornecedores cadastrados"
-          icon={Users}
-        />
-
-        <MetricCard
-          title="Pedidos Total" // Alterado para "Total Pedidos" pois não filtramos por mês no backend ainda
-          value={metrics.totalPedidos}
-          description="Pedidos processados"
-          icon={ShoppingCart}
-          // trend={{ value: 12, label: "vs mês anterior" }} // Removido, pois não temos essa métrica ainda
-        />
-
-        <MetricCard
-          title="Valor Total Contratos"
-          value={`R$ ${metrics.valorTotalContratos.toLocaleString("pt-BR")}`}
-          description="Contratos ativos"
+          title="Valor Contratado / Saldo Livre"
+          value={formatarReais(metrics.valorTotalContratos)}
+          description={`A empenhar: ${formatarReais(
+            metrics.saldoDisponivelContratosReais
+          )} (${metrics.percentualEmpenhadoContratos}% empenhado)`}
           icon={DollarSign}
           variant="success"
         />
 
         <MetricCard
-          title="Recibos Pendentes" // Alterado para refletir o nome da métrica
+          title="Fichas QDD (Saldo Livre)"
+          value={formatarReais(financeiro.fichas.saldoDisponivel)}
+          description={`${financeiro.fichas.fichasAtivas} ficha(s) ativa(s) de ${formatarReais(
+            financeiro.fichas.valorTotal
+          )}`}
+          icon={Landmark}
+          variant={financeiro.fichasCriticas.length > 0 ? "warning" : "default"}
+        />
+
+        <MetricCard
+          title="Empenhos Ativos (Saldo)"
+          value={formatarReais(financeiro.empenhos.saldoEmpenhosReais)}
+          description={`${financeiro.empenhos.ativosCount} empenho(s) · Global ${formatarReais(
+            financeiro.empenhos.valorGlobalEmpenhado
+          )}`}
+          icon={FileCheck2}
+        />
+
+        <MetricCard
+          title="Pedidos Realizados"
+          value={metrics.totalPedidos}
+          description={`${metrics.pedidosUltimos30d} pedido(s) nos últimos 30 dias`}
+          icon={ShoppingCart}
+        />
+
+        <MetricCard
+          title="Eficiência de Entrega"
+          value={`${metrics.eficienciaEntrega.toFixed(1)}%`}
+          description="Média de conformidade dos recibos"
+          icon={CheckCircle2}
+          variant={metrics.eficienciaEntrega >= 90 ? "success" : "warning"}
+        />
+
+        <MetricCard
+          title="Recibos Pendentes"
           value={metrics.consolidacoesPendentes}
-          description="Recibos aguardando confirmação"
+          description="Entregas aguardando confirmação"
           icon={AlertTriangle}
-          variant="warning"
+          variant={metrics.consolidacoesPendentes > 0 ? "warning" : "default"}
+        />
+
+        <MetricCard
+          title="Alertas de Consumo"
+          value={
+            insights.usoDemasiado.length + insights.subusoProdutos.length
+          }
+          description={`${insights.usoDemasiado.length} em excesso · ${insights.subusoProdutos.length} com subuso`}
+          icon={TrendingUp}
+          variant={
+            insights.usoDemasiado.length > 0
+              ? "destructive"
+              : insights.subusoProdutos.length > 0
+                ? "warning"
+                : "default"
+          }
         />
       </div>
 
-      {/* Alertas e Informações Importantes */}
-      <div className="grid gap-4 md:grid-cols-2">
+      {/* Painel de Assistente Administrativo & Nutricional */}
+      <DashboardInsightsPanel insights={insights} />
+
+      {/* Painel Financeiro: Fichas, Fontes e Empenhos */}
+      <DashboardFinanceiroPanel financeiro={financeiro} />
+
+      {/* Alertas Operacionais e Contratos Recentes */}
+      <div className="grid gap-6 md:grid-cols-2">
         {/* Itens com Saldo Baixo */}
-        <Card className="border-warning/30 bg-warning/5 shadow-md hover:shadow-lg transition-all duration-300">
+        <Card className="border-warning/30 bg-warning/5 shadow-sm">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <AlertTriangle className="h-5 w-5 text-warning" />
-              Itens com Saldo Baixo
+              Itens de Empenho com Saldo Baixo
             </CardTitle>
             <CardDescription>
               Itens de empenhos ativos com menos de 20% do saldo empenhado
@@ -207,10 +240,10 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent>
             {alerts.itensComSaldoBaixo.length === 0 ? (
-              <div className="text-center py-4">
-                <Package className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
+              <div className="py-6 text-center">
+                <Package className="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
                 <p className="text-sm text-muted-foreground">
-                  Nenhum item com saldo baixo
+                  Nenhum item empenhado com saldo crítico
                 </p>
               </div>
             ) : (
@@ -221,10 +254,12 @@ export default function Dashboard() {
                   return (
                     <div
                       key={item.id}
-                      className="space-y-2 p-3 rounded-lg bg-background/50 border border-warning/20"
+                      className="space-y-2 rounded-lg border border-warning/20 bg-background/70 p-3"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold">{item.nome}</span>
+                        <span className="text-sm font-semibold">
+                          {item.nome}
+                        </span>
                         <Badge variant="warning">
                           {percentual.toFixed(0)}%
                         </Badge>
@@ -233,8 +268,9 @@ export default function Dashboard() {
                         value={percentual}
                         className="h-2 bg-muted"
                       />
-                      <p className="text-xs text-muted-foreground font-medium">
-                        {item.saldoAtual} de {item.quantidadeOriginal}{" "}
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {formatarQtd(item.saldoAtual)} de{" "}
+                        {formatarQtd(item.quantidadeOriginal)}{" "}
                         {item.unidadeMedida.sigla}
                         {item.empenho &&
                           ` · Empenho ${item.empenho.numero} (${
@@ -251,105 +287,123 @@ export default function Dashboard() {
           </CardContent>
         </Card>
 
-        {/* Contratos Próximos do Vencimento */}
-        <Card className="border-destructive/30 bg-destructive/5 shadow-sm hover:shadow-md transition-all">
+        {/* Contratos Vencendo / Vencidos Ativos */}
+        <Card className="border-destructive/30 bg-destructive/5 shadow-sm">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Calendar className="h-5 w-5 text-destructive" />
-              Contratos Vencendo
+              Vigência dos Contratos
             </CardTitle>
             <CardDescription>
-              Contratos que vencem nos próximos 30 dias
+              Contratos vencidos ainda ativos ou vencendo nos próximos 30 dias
             </CardDescription>
           </CardHeader>
-          <CardContent>
-            {alerts.contratosVencendo.length === 0 ? (
-              <div className="text-center py-4">
-                <Calendar className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
+          <CardContent className="space-y-3">
+            {alerts.contratosVencidosAtivos.length === 0 &&
+            alerts.contratosVencendo.length === 0 ? (
+              <div className="py-6 text-center">
+                <Calendar className="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
                 <p className="text-sm text-muted-foreground">
                   Nenhum contrato vencendo em breve
                 </p>
               </div>
             ) : (
-              <div className="space-y-3">
+              <>
+                {alerts.contratosVencidosAtivos.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between rounded-lg border border-destructive/40 bg-background/80 p-3"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold">{c.numero}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {c.fornecedorNome}
+                      </p>
+                    </div>
+                    <Badge variant="destructive">
+                      Vencido há {c.diasVencido}d
+                    </Badge>
+                  </div>
+                ))}
                 {alerts.contratosVencendo.map((contrato) => {
                   const dataFim = new Date(contrato.dataFim);
                   const hoje = new Date();
                   const diffDays = Math.ceil(
                     (dataFim.getTime() - hoje.getTime()) / (1000 * 60 * 60 * 24)
                   );
-
                   return (
                     <div
                       key={contrato.id}
-                      className="flex items-center justify-between p-3 rounded-lg bg-background/70 border border-destructive/20"
+                      className="flex items-center justify-between rounded-lg border border-destructive/20 bg-background/70 p-3"
                     >
                       <div>
-                        <p className="text-sm font-semibold">{contrato.numero}</p>
+                        <p className="text-sm font-semibold">
+                          {contrato.numero}
+                        </p>
                         <p className="text-xs text-muted-foreground">
                           {contrato.fornecedor.nome}
                         </p>
                       </div>
-                      <Badge variant="destructive">
-                        {diffDays} dias
-                      </Badge>
+                      <Badge variant="warning">{diffDays} dias</Badge>
                     </div>
                   );
                 })}
-              </div>
+              </>
             )}
           </CardContent>
         </Card>
       </div>
 
       {/* Contratos Recentes */}
-      <Card className="shadow-md hover:shadow-lg transition-all duration-300">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <TrendingUp className="h-5 w-5" />
-            Contratos Recentes
-          </CardTitle>
-          <CardDescription>
-            Últimos contratos cadastrados no sistema
-          </CardDescription>
+      <Card className="shadow-sm">
+        <CardHeader className="flex flex-row items-center justify-between space-y-0">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <TrendingUp className="h-5 w-5" />
+              Contratos Recentes
+            </CardTitle>
+            <CardDescription>
+              Últimos contratos cadastrados no sistema
+            </CardDescription>
+          </div>
+          <Button variant="ghost" size="sm" asChild>
+            <Link to="/contratos">Ver todos</Link>
+          </Button>
         </CardHeader>
         <CardContent>
-          <div className="space-y-4">
+          <div className="space-y-3">
             {recentContracts.length === 0 ? (
-              <div className="text-center py-8">
-                <FileText className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+              <div className="py-8 text-center">
+                <FileText className="mx-auto mb-4 h-12 w-12 text-muted-foreground" />
                 <p className="text-sm text-muted-foreground">
                   Nenhum contrato recente encontrado.
                 </p>
               </div>
             ) : (
               recentContracts.map((contrato) => (
-                <Card
+                <div
                   key={contrato.id}
-                  className="p-4 hover:bg-accent/50 transition-colors duration-200 border-l-4 border-l-primary"
+                  className="flex items-center justify-between rounded-lg border border-l-4 border-l-primary p-4 transition-colors hover:bg-accent/50"
                 >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-medium">{contrato.numero}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {contrato.fornecedor.nome} • {contrato._count.itens}{" "}
-                        itens
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-sm font-medium">
-                        R$ {contrato.valorTotal.toLocaleString("pt-BR")}
-                      </p>
-                      <Badge
-                        variant={
-                          contrato.status === "ativo" ? "default" : "secondary"
-                        }
-                      >
-                        {contrato.status}
-                      </Badge>
-                    </div>
+                  <div>
+                    <p className="text-sm font-medium">{contrato.numero}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {contrato.fornecedor.nome} • {contrato._count.itens} itens
+                    </p>
                   </div>
-                </Card>
+                  <div className="text-right">
+                    <p className="text-sm font-medium">
+                      {formatarReais(contrato.valorTotal)}
+                    </p>
+                    <Badge
+                      variant={
+                        contrato.status === "ativo" ? "default" : "secondary"
+                      }
+                    >
+                      {contrato.status}
+                    </Badge>
+                  </div>
+                </div>
               ))
             )}
           </div>
