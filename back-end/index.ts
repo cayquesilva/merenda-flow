@@ -9136,6 +9136,7 @@ registrarFinanceiro({
   prisma,
   authenticateToken: authenticateToken as unknown as RequestHandler,
   requireCategoria: requireCategoria as unknown as (...c: string[]) => RequestHandler,
+  uploadSingleFile: upload.single("file") as unknown as RequestHandler,
 });
 
 // Auditoria de entradas e saídas de estoque (somente administrador).

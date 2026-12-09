@@ -1,5 +1,6 @@
 import { Express, Request, RequestHandler, Response } from "express";
 import { Prisma, PrismaClient } from "@prisma/client";
+import { analisarNotaEmpenhoPdf } from "./empenho-pdf";
 
 // ===================================================================
 // Módulo financeiro: fichas financeiras (QDD) e empenhos.
@@ -59,6 +60,7 @@ interface Dependencias {
   prisma: PrismaClient;
   authenticateToken: RequestHandler;
   requireCategoria: (...categorias: string[]) => RequestHandler;
+  uploadSingleFile?: RequestHandler;
 }
 
 function responderErro(res: Response, error: unknown, mensagemPadrao: string) {
@@ -555,6 +557,7 @@ export function registrarFinanceiro({
   prisma,
   authenticateToken,
   requireCategoria,
+  uploadSingleFile,
 }: Dependencias) {
   const podeGerirFinanceiro = requireCategoria(CATEGORIA_ADMIN, CATEGORIA_FINANCEIRO);
 
@@ -823,6 +826,37 @@ export function registrarFinanceiro({
       }
     }
   );
+
+  if (uploadSingleFile) {
+    app.post(
+      "/api/empenhos/analisar-pdf",
+      authenticateToken,
+      podeGerirFinanceiro,
+      uploadSingleFile,
+      async (req: Request, res: Response) => {
+        try {
+          if (!req.file) {
+            throw new ErroNegocio("Envie o arquivo PDF da Nota de Empenho.");
+          }
+          const ehPdf =
+            req.file.mimetype === "application/pdf" ||
+            req.file.originalname.toLowerCase().endsWith(".pdf");
+          if (!ehPdf) {
+            throw new ErroNegocio("Formato inválido. Selecione um arquivo .pdf.");
+          }
+
+          const analise = await analisarNotaEmpenhoPdf(
+            prisma,
+            req.file.buffer,
+            req.file.originalname
+          );
+          res.json(analise);
+        } catch (error) {
+          responderErro(res, error, "Não foi possível analisar o PDF do empenho.");
+        }
+      }
+    );
+  }
 
   app.post(
     "/api/empenhos",

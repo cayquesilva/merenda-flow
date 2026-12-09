@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/table";
 import { Eye, FileCheck2, Loader2, Search } from "lucide-react";
 import { NovoEmpenhoDialog } from "@/components/empenhos/NovoEmpenhoDialog";
+import { ImportarEmpenhoPdfDialog } from "@/components/empenhos/ImportarEmpenhoPdfDialog";
 import {
   EmpenhoDetailDialog,
   StatusEmpenhoBadge,
@@ -101,7 +102,12 @@ export default function Empenhos() {
             saldo do empenho.
           </p>
         </div>
-        {podeCriar && <NovoEmpenhoDialog onSuccess={carregar} />}
+        {podeCriar && (
+          <div className="flex flex-wrap items-center gap-2">
+            <ImportarEmpenhoPdfDialog onSuccess={carregar} />
+            <NovoEmpenhoDialog onSuccess={carregar} />
+          </div>
+        )}
       </div>
 
       <Card>
