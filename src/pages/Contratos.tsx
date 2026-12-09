@@ -41,6 +41,7 @@ import { ContratoDialog } from "@/components/contratos/ContratoDialog";
 import { ImportXlsxDialog } from "@/components/contratos/ImportXlsxDialog"; // NOVO IMPORT
 // Importar a interface Contrato do seu arquivo de tipos
 import { Contrato } from "@/types";
+import { useToast } from "@/hooks/use-toast";
 
 // COMENTÁRIO: Nova interface para refletir a estrutura de dados retornada pela API /api/contratos
 // Esta interface estende a interface base Contrato, mas sobrescreve 'fornecedor' e adiciona '_count'.
@@ -64,6 +65,7 @@ function useDebounce(value: string, delay: number) {
 }
 
 export default function Contratos() {
+  const { toast } = useToast();
   const { hasPermission } = useAuth();
   const podeCriar = hasPermission("contratos", "create");
   const podeEditar = hasPermission("contratos", "update");
@@ -218,18 +220,31 @@ export default function Contratos() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" onClick={() => {
-            const token = localStorage.getItem("token");
-            const url = `${import.meta.env.VITE_API_URL || "http://localhost:3001"}/api/contratos/exportar-dados`;
-            fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-              .then(res => res.blob())
-              .then(blob => {
-                const a = document.createElement('a');
-                a.href = window.URL.createObjectURL(blob);
-                a.download = 'contratos_exportados.xlsx';
-                a.click();
-              })
-              .catch(err => console.error("Erro ao exportar:", err));
+          <Button variant="outline" onClick={async () => {
+            try {
+              const token = localStorage.getItem("token");
+              const url = `${import.meta.env.VITE_API_URL || "http://localhost:3001"}/api/contratos/exportar-dados`;
+              const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+              if (!res.ok) {
+                throw new Error("Falha ao exportar contratos.");
+              }
+              const blob = await res.blob();
+              const objectUrl = window.URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = objectUrl;
+              a.download = 'contratos_exportados.xlsx';
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+              window.URL.revokeObjectURL(objectUrl);
+            } catch (err) {
+              console.error("Erro ao exportar:", err);
+              toast({
+                title: "Erro na exportação",
+                description: err instanceof Error ? err.message : "Não foi possível exportar os contratos.",
+                variant: "destructive",
+              });
+            }
           }}>
             Exportar Planilha
           </Button>

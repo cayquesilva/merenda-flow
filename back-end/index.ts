@@ -1070,12 +1070,276 @@ app.delete("/api/fornecedores/:id", async (req: Request, res: Response) => {
 
 // --- EXPORTAR / IMPORTAR CONTRATOS E ITENS (XLSX/CSV) ---
 
+const normalizarChavePlanilha = (chave: string) =>
+  chave
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\s_-]+/g, "")
+    .toLowerCase();
+
+function lerPlanilhaBuffer(buffer: Buffer): xlsx.WorkBook {
+  const isZipXlsx = buffer.length >= 2 && buffer[0] === 0x50 && buffer[1] === 0x4b;
+  const isOleXls =
+    buffer.length >= 4 &&
+    buffer[0] === 0xd0 &&
+    buffer[1] === 0xcf &&
+    buffer[2] === 0x11 &&
+    buffer[3] === 0xe0;
+
+  if (isZipXlsx || isOleXls) {
+    return xlsx.read(buffer, { type: "buffer" });
+  }
+
+  try {
+    const utf8 = new TextDecoder("utf-8", { fatal: true })
+      .decode(buffer)
+      .replace(/^\uFEFF/, "");
+    return xlsx.read(utf8, { type: "string", raw: true });
+  } catch {
+    const latin1 = new TextDecoder("windows-1252").decode(buffer);
+    return xlsx.read(latin1, { type: "string", raw: true });
+  }
+}
+
+function parseNumeroPlanilha(valor: unknown): number | null {
+  if (valor === undefined || valor === null) return null;
+  if (typeof valor === "number") {
+    return Number.isFinite(valor) ? valor : NaN;
+  }
+  const texto = String(valor)
+    .replace(/R\$/gi, "")
+    .replace(/\u00a0/g, " ")
+    .trim();
+  if (!texto) return null;
+
+  const limpo = texto.replace(/\s+/g, "");
+  if (/^-?\d{1,3}(\.\d{3})*(,\d+)$/.test(limpo)) {
+    return Number(limpo.replace(/\./g, "").replace(",", "."));
+  }
+  if (/^-?\d+(,\d+)$/.test(limpo)) {
+    return Number(limpo.replace(",", "."));
+  }
+  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(limpo)) {
+    return Number(limpo.replace(/,/g, ""));
+  }
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(limpo)) {
+    return Number(limpo.replace(/\./g, ""));
+  }
+  return Number(limpo);
+}
+
+function criarDataUtcMeioDia(ano: number, mes: number, dia: number): Date | null {
+  const d = new Date(Date.UTC(ano, mes - 1, dia, 12, 0, 0));
+  if (
+    d.getUTCFullYear() !== ano ||
+    d.getUTCMonth() !== mes - 1 ||
+    d.getUTCDate() !== dia
+  ) {
+    return null;
+  }
+  return d;
+}
+
+function parseDataPlanilha(valor: unknown): Date | null | "invalid" {
+  if (valor === undefined || valor === null) return null;
+  if (valor instanceof Date) {
+    return isNaN(valor.getTime()) ? "invalid" : valor;
+  }
+  if (typeof valor === "number") {
+    if (!Number.isFinite(valor) || valor < 1 || valor > 2958465) return "invalid";
+    const parsed = xlsx.SSF.parse_date_code(valor);
+    if (!parsed || !parsed.y || !parsed.m || !parsed.d) return "invalid";
+    return criarDataUtcMeioDia(parsed.y, parsed.m, parsed.d) ?? "invalid";
+  }
+
+  const texto = String(valor).trim();
+  if (!texto) return null;
+
+  const isoMatch = texto.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/);
+  if (isoMatch) {
+    return (
+      criarDataUtcMeioDia(
+        Number(isoMatch[1]),
+        Number(isoMatch[2]),
+        Number(isoMatch[3])
+      ) ?? "invalid"
+    );
+  }
+
+  const brMatch = texto.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (brMatch) {
+    return (
+      criarDataUtcMeioDia(
+        Number(brMatch[3]),
+        Number(brMatch[2]),
+        Number(brMatch[1])
+      ) ?? "invalid"
+    );
+  }
+
+  return "invalid";
+}
+
+const COLUNAS_PLANILHA_CONTRATOS = [
+  "ContratoNumero",
+  "DataInicio",
+  "DataFim",
+  "ValorTotalContrato",
+  "FornecedorCNPJ",
+  "FornecedorNome",
+  "FornecedorEmail",
+  "FornecedorTelefone",
+  "FornecedorEndereco",
+  "ItemNome",
+  "ItemUnidadeSigla",
+  "ItemQuantidadeOriginal",
+  "ItemValorUnitario",
+  "ItemGramagemPorPacote",
+] as const;
+
+const LARGURAS_COLUNAS_CONTRATOS = [
+  { wch: 18 },
+  { wch: 14 },
+  { wch: 14 },
+  { wch: 18 },
+  { wch: 18 },
+  { wch: 32 },
+  { wch: 28 },
+  { wch: 18 },
+  { wch: 32 },
+  { wch: 32 },
+  { wch: 16 },
+  { wch: 22 },
+  { wch: 18 },
+  { wch: 22 },
+];
+
+interface PlanilhaContratoRow {
+  ContratoNumero?: unknown;
+  DataInicio?: unknown;
+  DataFim?: unknown;
+  ValorTotalContrato?: unknown;
+  FornecedorCNPJ?: unknown;
+  FornecedorNome?: unknown;
+  FornecedorEmail?: unknown;
+  FornecedorTelefone?: unknown;
+  FornecedorEndereco?: unknown;
+  ItemNome?: unknown;
+  ItemUnidadeSigla?: unknown;
+  ItemQuantidadeOriginal?: unknown;
+  ItemValorUnitario?: unknown;
+  ItemGramagemPorPacote?: unknown;
+}
+
+const MAPA_COLUNAS_CONTRATOS: Record<string, keyof PlanilhaContratoRow> = {
+  contratonumero: "ContratoNumero",
+  numero: "ContratoNumero",
+  numerocontrato: "ContratoNumero",
+  datainicio: "DataInicio",
+  datafim: "DataFim",
+  valortotalcontrato: "ValorTotalContrato",
+  valortotal: "ValorTotalContrato",
+  fornecedorcnpj: "FornecedorCNPJ",
+  cnpj: "FornecedorCNPJ",
+  fornecedornome: "FornecedorNome",
+  fornecedoremail: "FornecedorEmail",
+  fornecedortelefone: "FornecedorTelefone",
+  fornecedorendereco: "FornecedorEndereco",
+  itemnome: "ItemNome",
+  produto: "ItemNome",
+  itemunidadesigla: "ItemUnidadeSigla",
+  unidadesigla: "ItemUnidadeSigla",
+  unidade: "ItemUnidadeSigla",
+  itemquantidadeoriginal: "ItemQuantidadeOriginal",
+  quantidade: "ItemQuantidadeOriginal",
+  itemvalorunitario: "ItemValorUnitario",
+  valorunitario: "ItemValorUnitario",
+  itemgramagemporpacote: "ItemGramagemPorPacote",
+  gramagemporpacote: "ItemGramagemPorPacote",
+};
+
+const extrairLinhaContrato = (rawRow: Record<string, unknown>): PlanilhaContratoRow => {
+  const resultado: Record<string, unknown> = {};
+  for (const [chave, valor] of Object.entries(rawRow)) {
+    const campo = MAPA_COLUNAS_CONTRATOS[normalizarChavePlanilha(chave)];
+    if (campo) {
+      resultado[campo] = valor;
+    }
+  }
+  return resultado as PlanilhaContratoRow;
+};
+
+const SIGLAS_UNIDADE_CONTRATO: Record<string, string> = {
+  KG: "Kg",
+  QUILOGRAMA: "Kg",
+  KILOGRAMA: "Kg",
+  L: "L",
+  LITRO: "L",
+  UN: "Un",
+  UND: "Un",
+  UNID: "Un",
+  UNIDADE: "Un",
+  CX: "Cx",
+  CAIXA: "Cx",
+  PCT: "Pct",
+  PACOTE: "Pct",
+  G: "g",
+  GRAMA: "g",
+};
+
+app.get("/api/contratos/template", authenticateToken, async (_req: Request, res: Response) => {
+  try {
+    const workbook = xlsx.utils.book_new();
+
+    const wsContratos = xlsx.utils.aoa_to_sheet([[...COLUNAS_PLANILHA_CONTRATOS]]);
+    wsContratos["!cols"] = LARGURAS_COLUNAS_CONTRATOS;
+    xlsx.utils.book_append_sheet(workbook, wsContratos, "Contratos_e_Itens");
+
+    const instrucoes = [
+      ["Coluna", "Obrigatoriedade", "Descrição / Exemplo"],
+      ["ContratoNumero", "Obrigatório", "Número único do contrato. Para vários itens do mesmo contrato, repita os dados do contrato e do fornecedor nas linhas seguintes. Ex.: 2.06.094.2026"],
+      ["DataInicio", "Opcional", "Data de início (AAAA-MM-DD ou DD/MM/AAAA). Padrão: 01/01 do ano atual. Ex.: 2026-01-15"],
+      ["DataFim", "Opcional", "Data de término (AAAA-MM-DD ou DD/MM/AAAA). Padrão: 31/12 do ano da DataInicio. Ex.: 2026-12-31"],
+      ["ValorTotalContrato", "Opcional", "Valor global do contrato. Se ficar em branco ou 0, será calculado automaticamente pela soma (Quantidade x Valor Unitário) dos itens."],
+      ["FornecedorCNPJ", "Obrigatório", "CNPJ válido do fornecedor (com ou sem pontuação). Ex.: 00.000.000/0001-91"],
+      ["FornecedorNome", "Opcional*", "Razão social do fornecedor (recomendado ao cadastrar novo fornecedor)."],
+      ["FornecedorEmail", "Opcional", "E-mail único do fornecedor. Se vazio ao criar um novo, será gerado um identificador provisório único."],
+      ["FornecedorTelefone", "Opcional", "Telefone de contato do fornecedor. Ex.: (83) 99999-0000"],
+      ["FornecedorEndereco", "Opcional", "Endereço do fornecedor."],
+      ["ItemNome", "Opcional*", "Nome/descrição do item contratado. Obrigatório se quiser cadastrar itens na linha. Ex.: Abacaxi Pérola"],
+      ["ItemUnidadeSigla", "Obrigatório com ItemNome", "Sigla da unidade (Kg, g, L, Un, UND, Cx, Pct). Ex.: Kg"],
+      ["ItemQuantidadeOriginal", "Obrigatório com ItemNome", "Quantidade contratada (> 0). Aceita ponto ou vírgula decimal. Ex.: 60000"],
+      ["ItemValorUnitario", "Opcional*", "Valor unitário do item (>= 0). Aceita R$, ponto ou vírgula decimal. Ex.: 7,20"],
+      ["ItemGramagemPorPacote", "Opcional", "Gramagem em gramas quando o item for em pacotes/unidades (opcional). Ex.: 500"],
+    ];
+    const wsInstrucoes = xlsx.utils.aoa_to_sheet(instrucoes);
+    wsInstrucoes["!cols"] = [{ wch: 26 }, { wch: 24 }, { wch: 84 }];
+    xlsx.utils.book_append_sheet(workbook, wsInstrucoes, "Instrucoes");
+
+    const excelBuffer = xlsx.write(workbook, { bookType: "xlsx", type: "buffer" });
+
+    res.setHeader("Content-Disposition", 'attachment; filename="template_contratos.xlsx"');
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    res.send(excelBuffer);
+  } catch (error) {
+    console.error("Erro ao gerar planilha modelo de contratos:", error);
+    res.status(500).json({ error: "Falha ao gerar a planilha modelo de contratos." });
+  }
+});
+
 app.get('/api/contratos/exportar-dados', authenticateToken, async (req: Request, res: Response) => {
   try {
     const contratos = await prisma.contrato.findMany({
+      orderBy: { numero: 'asc' },
       include: {
         fornecedor: true,
-        itens: { include: { unidadeMedida: true } }
+        itens: {
+          include: { unidadeMedida: true },
+          orderBy: { nome: 'asc' },
+        }
       }
     });
 
@@ -1086,16 +1350,18 @@ app.get('/api/contratos/exportar-dados', authenticateToken, async (req: Request,
         rows.push({
           ContratoNumero: c.numero,
           DataInicio: c.dataInicio ? c.dataInicio.toISOString().substring(0, 10) : '',
+          DataFim: c.dataFim ? c.dataFim.toISOString().substring(0, 10) : '',
           ValorTotalContrato: c.valorTotal,
           FornecedorCNPJ: c.fornecedor.cnpj,
           FornecedorNome: c.fornecedor.nome,
           FornecedorEmail: c.fornecedor.email,
-          FornecedorTelefone: c.fornecedor.telefone,
-          FornecedorEndereco: c.fornecedor.endereco,
+          FornecedorTelefone: c.fornecedor.telefone || '',
+          FornecedorEndereco: c.fornecedor.endereco || '',
           ItemNome: '',
           ItemUnidadeSigla: '',
           ItemQuantidadeOriginal: 0,
-          ItemValorUnitario: 0
+          ItemValorUnitario: 0,
+          ItemGramagemPorPacote: ''
         });
         continue;
       }
@@ -1104,27 +1370,32 @@ app.get('/api/contratos/exportar-dados', authenticateToken, async (req: Request,
         rows.push({
           ContratoNumero: c.numero,
           DataInicio: c.dataInicio ? c.dataInicio.toISOString().substring(0, 10) : '',
+          DataFim: c.dataFim ? c.dataFim.toISOString().substring(0, 10) : '',
           ValorTotalContrato: c.valorTotal,
           FornecedorCNPJ: c.fornecedor.cnpj,
           FornecedorNome: c.fornecedor.nome,
           FornecedorEmail: c.fornecedor.email,
-          FornecedorTelefone: c.fornecedor.telefone,
-          FornecedorEndereco: c.fornecedor.endereco,
+          FornecedorTelefone: c.fornecedor.telefone || '',
+          FornecedorEndereco: c.fornecedor.endereco || '',
           ItemNome: item.nome,
-          ItemUnidadeSigla: item.unidadeMedida?.sigla || 'UN',
+          ItemUnidadeSigla: item.unidadeMedida?.sigla || 'Un',
           ItemQuantidadeOriginal: item.quantidadeOriginal,
-          ItemValorUnitario: item.valorUnitario
+          ItemValorUnitario: item.valorUnitario,
+          ItemGramagemPorPacote: item.gramagemPorPacote ?? ''
         });
       }
     }
 
-    const worksheet = xlsx.utils.json_to_sheet(rows);
+    const worksheet = xlsx.utils.json_to_sheet(rows, {
+      header: [...COLUNAS_PLANILHA_CONTRATOS],
+    });
+    worksheet['!cols'] = LARGURAS_COLUNAS_CONTRATOS;
     const workbook = xlsx.utils.book_new();
     xlsx.utils.book_append_sheet(workbook, worksheet, 'Contratos_e_Itens');
 
     const excelBuffer = xlsx.write(workbook, { bookType: 'xlsx', type: 'buffer' });
 
-    res.setHeader('Content-Disposition', 'attachment; filename=contratos_exportados.xlsx');
+    res.setHeader('Content-Disposition', 'attachment; filename="contratos_exportados.xlsx"');
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.send(excelBuffer);
   } catch (error) {
@@ -1137,148 +1408,446 @@ app.post('/api/contratos/importar-dados', authenticateToken, upload.single('file
   if (!req.file) return res.status(400).json({ error: 'Arquivo não enviado.' });
 
   try {
-    const workbook = xlsx.read(req.file.buffer, { type: 'buffer' });
+    const workbook = lerPlanilhaBuffer(req.file.buffer);
     const sheetName = workbook.SheetNames[0];
+    if (!sheetName) {
+      return res.status(400).json({ error: 'A planilha não possui abas válidas.' });
+    }
     const worksheet = workbook.Sheets[sheetName];
-    const rows = xlsx.utils.sheet_to_json(worksheet);
+    const rawRows = xlsx.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
+      defval: '',
+    });
 
-    if (rows.length === 0) return res.status(400).json({ error: 'Planilha vazia.' });
+    const linhasPreenchidas = rawRows
+      .map((row, idx) => ({ row, rowIndex: idx + 2 }))
+      .filter(({ row }) =>
+        Object.values(row).some(
+          (v) => v !== undefined && v !== null && String(v).trim() !== ''
+        )
+      );
 
-    // CNPJ inválido barra a importação inteira, apontando as linhas.
-    const linhasCnpjInvalido = rows
-      .map((row, i) => ({ r: row as any, linha: i + 2 }))
-      .filter(({ r }) => r.ContratoNumero && r.FornecedorCNPJ && !cnpjValido(r.FornecedorCNPJ))
-      .map(({ linha }) => linha);
-    if (linhasCnpjInvalido.length > 0) {
-      return res.status(400).json({
-        error: `CNPJ inválido na(s) linha(s) ${linhasCnpjInvalido.slice(0, 10).join(', ')}${linhasCnpjInvalido.length > 10 ? '…' : ''}.`,
+    if (linhasPreenchidas.length === 0) {
+      return res.status(400).json({ error: 'A planilha está vazia.' });
+    }
+
+    const [fornecedoresExistentes, contratosExistentes] = await Promise.all([
+      prisma.fornecedor.findMany(),
+      prisma.contrato.findMany(),
+    ]);
+
+    const mapaFornecedorPorCnpj = new Map<string, typeof fornecedoresExistentes[number]>();
+    const mapaFornecedorPorEmail = new Map<string, typeof fornecedoresExistentes[number]>();
+    for (const f of fornecedoresExistentes) {
+      mapaFornecedorPorCnpj.set(normalizarCNPJ(f.cnpj), f);
+      if (f.email) {
+        mapaFornecedorPorEmail.set(f.email.trim().toLowerCase(), f);
+      }
+    }
+
+    const mapaContratosExistentes = new Map(
+      contratosExistentes.map((c) => [c.numero.trim(), c])
+    );
+
+    const errors: { row: number; messages: string[] }[] = [];
+    const emailsNaPlanilhaPorCnpj = new Map<string, { cnpj: string; rowIndex: number }>();
+    const itensNaPlanilhaPorContrato = new Map<string, number>();
+
+    interface LinhaContratoValidada {
+      rowIndex: number;
+      contratoNumero: string;
+      dataInicio: Date | null;
+      dataFim: Date | null;
+      valorTotalContrato: number | null;
+      cnpj: string;
+      cnpjBruto: string;
+      fornecedorNome: string;
+      fornecedorEmail: string;
+      fornecedorTelefone: string;
+      fornecedorEndereco: string;
+      item: {
+        nome: string;
+        sigla: string;
+        quantidade: number;
+        valorUnitario: number;
+        gramagemPorPacote: number | null;
+      } | null;
+    }
+
+    const linhasValidadas: LinhaContratoValidada[] = [];
+
+    for (const { row, rowIndex } of linhasPreenchidas) {
+      const r = extrairLinhaContrato(row);
+      const rowErrors: string[] = [];
+
+      const contratoNumero =
+        r.ContratoNumero !== undefined && r.ContratoNumero !== null
+          ? String(r.ContratoNumero).trim()
+          : '';
+      const cnpjBruto =
+        r.FornecedorCNPJ !== undefined && r.FornecedorCNPJ !== null
+          ? String(r.FornecedorCNPJ).trim()
+          : '';
+      const cnpj = normalizarCNPJ(cnpjBruto);
+
+      if (!contratoNumero) {
+        rowErrors.push("A coluna 'ContratoNumero' é obrigatória.");
+      }
+      if (!cnpjBruto) {
+        rowErrors.push("A coluna 'FornecedorCNPJ' é obrigatória.");
+      } else if (!cnpjValido(cnpjBruto)) {
+        rowErrors.push(`CNPJ inválido ('${cnpjBruto}').`);
+      }
+
+      const dataInicioParsed = parseDataPlanilha(r.DataInicio);
+      if (dataInicioParsed === 'invalid') {
+        rowErrors.push("Coluna 'DataInicio' inválida (use AAAA-MM-DD ou DD/MM/AAAA).");
+      }
+      const dataFimParsed = parseDataPlanilha(r.DataFim);
+      if (dataFimParsed === 'invalid') {
+        rowErrors.push("Coluna 'DataFim' inválida (use AAAA-MM-DD ou DD/MM/AAAA).");
+      }
+      if (
+        dataInicioParsed instanceof Date &&
+        dataFimParsed instanceof Date &&
+        dataFimParsed.getTime() < dataInicioParsed.getTime()
+      ) {
+        rowErrors.push("'DataFim' não pode ser anterior a 'DataInicio'.");
+      }
+
+      const valorTotalParsed = parseNumeroPlanilha(r.ValorTotalContrato);
+      if (valorTotalParsed !== null && (!Number.isFinite(valorTotalParsed) || valorTotalParsed < 0)) {
+        rowErrors.push("A coluna 'ValorTotalContrato' deve ser um número maior ou igual a zero.");
+      }
+
+      const fornecedorNome =
+        r.FornecedorNome !== undefined && r.FornecedorNome !== null
+          ? String(r.FornecedorNome).trim()
+          : '';
+      const fornecedorEmail =
+        r.FornecedorEmail !== undefined && r.FornecedorEmail !== null
+          ? String(r.FornecedorEmail).trim()
+          : '';
+      const fornecedorTelefone =
+        r.FornecedorTelefone !== undefined && r.FornecedorTelefone !== null
+          ? String(r.FornecedorTelefone).trim()
+          : '';
+      const fornecedorEndereco =
+        r.FornecedorEndereco !== undefined && r.FornecedorEndereco !== null
+          ? String(r.FornecedorEndereco).trim()
+          : '';
+
+      if (fornecedorEmail) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fornecedorEmail)) {
+          rowErrors.push(`E-mail do fornecedor inválido ('${fornecedorEmail}').`);
+        } else {
+          const emailLower = fornecedorEmail.toLowerCase();
+          const fornecedorDoCnpj = cnpj ? mapaFornecedorPorCnpj.get(cnpj) : undefined;
+          const donoNoBanco = mapaFornecedorPorEmail.get(emailLower);
+          if (donoNoBanco && (!fornecedorDoCnpj || donoNoBanco.id !== fornecedorDoCnpj.id)) {
+            rowErrors.push(
+              `O e-mail '${fornecedorEmail}' já pertence a outro fornecedor cadastrado ('${donoNoBanco.nome}').`
+            );
+          }
+          const donoNaPlanilha = emailsNaPlanilhaPorCnpj.get(emailLower);
+          if (donoNaPlanilha && cnpj && donoNaPlanilha.cnpj !== cnpj) {
+            rowErrors.push(
+              `O e-mail '${fornecedorEmail}' está duplicado para outro CNPJ (linha ${donoNaPlanilha.rowIndex}).`
+            );
+          } else if (cnpj) {
+            emailsNaPlanilhaPorCnpj.set(emailLower, { cnpj, rowIndex });
+          }
+        }
+      }
+
+      const itemNome =
+        r.ItemNome !== undefined && r.ItemNome !== null ? String(r.ItemNome).trim() : '';
+      const rawSigla =
+        r.ItemUnidadeSigla !== undefined && r.ItemUnidadeSigla !== null
+          ? String(r.ItemUnidadeSigla).toUpperCase().trim()
+          : '';
+      const qtdParsed = parseNumeroPlanilha(r.ItemQuantidadeOriginal);
+      const valParsed = parseNumeroPlanilha(r.ItemValorUnitario);
+      const gramagemParsed = parseNumeroPlanilha(r.ItemGramagemPorPacote);
+
+      const algumCampoItemPreenchido =
+        rawSigla !== '' ||
+        (qtdParsed !== null && qtdParsed !== 0) ||
+        (valParsed !== null && valParsed !== 0) ||
+        gramagemParsed !== null;
+
+      let itemValidado: LinhaContratoValidada['item'] = null;
+
+      if (!itemNome && algumCampoItemPreenchido) {
+        rowErrors.push("A coluna 'ItemNome' é obrigatória quando há dados de item na linha.");
+      } else if (itemNome) {
+        if (!rawSigla) {
+          rowErrors.push("A coluna 'ItemUnidadeSigla' é obrigatória para o item.");
+        }
+        if (qtdParsed === null || !Number.isFinite(qtdParsed) || qtdParsed <= 0) {
+          rowErrors.push(
+            `A coluna 'ItemQuantidadeOriginal' do item "${itemNome}" deve ser um número maior que zero.`
+          );
+        }
+        if (valParsed !== null && (!Number.isFinite(valParsed) || valParsed < 0)) {
+          rowErrors.push(
+            `A coluna 'ItemValorUnitario' do item "${itemNome}" deve ser um número maior ou igual a zero.`
+          );
+        }
+        if (
+          gramagemParsed !== null &&
+          (!Number.isFinite(gramagemParsed) || gramagemParsed <= 0)
+        ) {
+          rowErrors.push(
+            `A coluna 'ItemGramagemPorPacote' do item "${itemNome}" deve ser maior que zero.`
+          );
+        }
+
+        if (contratoNumero) {
+          const chaveItem = `${contratoNumero}::${itemNome.toLowerCase()}`;
+          const linhaItemAnterior = itensNaPlanilhaPorContrato.get(chaveItem);
+          if (linhaItemAnterior !== undefined) {
+            rowErrors.push(
+              `Item '${itemNome}' duplicado no contrato '${contratoNumero}' (já informado na linha ${linhaItemAnterior}).`
+            );
+          } else {
+            itensNaPlanilhaPorContrato.set(chaveItem, rowIndex);
+          }
+        }
+
+        if (rawSigla && qtdParsed !== null && qtdParsed > 0) {
+          itemValidado = {
+            nome: itemNome,
+            sigla: SIGLAS_UNIDADE_CONTRATO[rawSigla] || rawSigla,
+            quantidade: arredondarQtd(qtdParsed),
+            valorUnitario: valParsed !== null && Number.isFinite(valParsed) ? valParsed : 0,
+            gramagemPorPacote:
+              gramagemParsed !== null && Number.isFinite(gramagemParsed)
+                ? gramagemParsed
+                : null,
+          };
+        }
+      }
+
+      if (rowErrors.length > 0) {
+        errors.push({ row: rowIndex, messages: rowErrors });
+        continue;
+      }
+
+      linhasValidadas.push({
+        rowIndex,
+        contratoNumero,
+        dataInicio: dataInicioParsed instanceof Date ? dataInicioParsed : null,
+        dataFim: dataFimParsed instanceof Date ? dataFimParsed : null,
+        valorTotalContrato:
+          valorTotalParsed !== null && Number.isFinite(valorTotalParsed)
+            ? valorTotalParsed
+            : null,
+        cnpj,
+        cnpjBruto,
+        fornecedorNome,
+        fornecedorEmail,
+        fornecedorTelefone,
+        fornecedorEndereco,
+        item: itemValidado,
       });
     }
 
-    await prisma.$transaction(async (tx) => {
-      for (const row of rows) {
-        const r = row as any;
-        if (!r.ContratoNumero || !r.FornecedorCNPJ) continue;
+    if (errors.length > 0) {
+      return res.status(400).json({
+        error: 'Foram encontrados erros na planilha. Nenhum contrato foi importado.',
+        details: errors,
+      });
+    }
 
+    const contratosTocados = new Set<string>();
+    const contratosComValorExplicito = new Set<string>();
+    let itensProcessados = 0;
+
+    await prisma.$transaction(async (tx) => {
+      const cacheFornecedores = new Map(mapaFornecedorPorCnpj);
+      const cacheContratos = new Map(mapaContratosExistentes);
+
+      for (const linha of linhasValidadas) {
         // 1. Upsert Fornecedor (cadastros antigos podem ter o CNPJ com pontuação)
-        const cnpj = normalizarCNPJ(r.FornecedorCNPJ);
-        let fornecedor = await tx.fornecedor.findFirst({
-          where: { cnpj: { in: [cnpj, String(r.FornecedorCNPJ)] } },
-        });
+        let fornecedor = cacheFornecedores.get(linha.cnpj);
         if (fornecedor) {
-          fornecedor = await tx.fornecedor.update({
-            where: { id: fornecedor.id },
-            data: {
-              nome: r.FornecedorNome || fornecedor.nome,
-              email: r.FornecedorEmail || fornecedor.email,
-              telefone: r.FornecedorTelefone || fornecedor.telefone,
-              endereco: r.FornecedorEndereco || fornecedor.endereco
-            }
-          });
+          const dadosUpdate: Prisma.FornecedorUpdateInput = {};
+          if (linha.fornecedorNome) dadosUpdate.nome = linha.fornecedorNome;
+          if (linha.fornecedorEmail) dadosUpdate.email = linha.fornecedorEmail;
+          if (linha.fornecedorTelefone) dadosUpdate.telefone = linha.fornecedorTelefone;
+          if (linha.fornecedorEndereco) dadosUpdate.endereco = linha.fornecedorEndereco;
+
+          if (Object.keys(dadosUpdate).length > 0) {
+            fornecedor = await tx.fornecedor.update({
+              where: { id: fornecedor.id },
+              data: dadosUpdate,
+            });
+            cacheFornecedores.set(linha.cnpj, fornecedor);
+          }
         } else {
+          const emailNovo =
+            linha.fornecedorEmail ||
+            `sem-email-${linha.cnpj.toLowerCase()}@fornecedor.local`;
           fornecedor = await tx.fornecedor.create({
             data: {
-              cnpj,
-              nome: r.FornecedorNome || `Fornecedor ${r.FornecedorCNPJ}`,
-              email: r.FornecedorEmail || '',
-              telefone: r.FornecedorTelefone || '',
-              endereco: r.FornecedorEndereco || '',
-              ativo: true
-            }
+              cnpj: linha.cnpj,
+              nome: linha.fornecedorNome || `Fornecedor ${linha.cnpjBruto}`,
+              email: emailNovo,
+              telefone: linha.fornecedorTelefone || '',
+              endereco: linha.fornecedorEndereco || '',
+              ativo: true,
+            },
           });
+          cacheFornecedores.set(linha.cnpj, fornecedor);
         }
 
         // 2. Upsert Contrato
-        let contrato = await tx.contrato.findUnique({ where: { numero: String(r.ContratoNumero) } });
-        const dInicio = r.DataInicio ? new Date(r.DataInicio) : new Date(new Date().getFullYear(), 0, 1);
+        let contrato = cacheContratos.get(linha.contratoNumero);
+        const anoPadrao = new Date().getFullYear();
+        const dInicio =
+          linha.dataInicio ?? criarDataUtcMeioDia(anoPadrao, 1, 1)!;
+        const dFim =
+          linha.dataFim ??
+          criarDataUtcMeioDia(dInicio.getUTCFullYear(), 12, 31)!;
+
+        if (linha.valorTotalContrato !== null && linha.valorTotalContrato > 0) {
+          contratosComValorExplicito.add(linha.contratoNumero);
+        }
+
         if (contrato) {
+          const updateContrato: Prisma.ContratoUpdateInput = {
+            fornecedor: { connect: { id: fornecedor.id } },
+          };
+          if (linha.dataInicio) updateContrato.dataInicio = linha.dataInicio;
+          if (linha.dataFim) updateContrato.dataFim = linha.dataFim;
+          if (linha.valorTotalContrato !== null && linha.valorTotalContrato > 0) {
+            updateContrato.valorTotal = linha.valorTotalContrato;
+          }
+
           contrato = await tx.contrato.update({
-            where: { numero: String(r.ContratoNumero) },
-            data: {
-              valorTotal: Number(r.ValorTotalContrato) || contrato.valorTotal,
-              fornecedorId: fornecedor.id
-            }
+            where: { id: contrato.id },
+            data: updateContrato,
           });
         } else {
           contrato = await tx.contrato.create({
             data: {
-              numero: String(r.ContratoNumero),
+              numero: linha.contratoNumero,
               tipo: 'nutricao',
               dataInicio: dInicio,
-              dataFim: new Date(dInicio.getFullYear(), 11, 31, 23, 59, 59),
-              valorTotal: Number(r.ValorTotalContrato) || 0,
+              dataFim: dFim,
+              valorTotal: linha.valorTotalContrato ?? 0,
               status: 'ativo',
-              fornecedorId: fornecedor.id
-            }
+              fornecedorId: fornecedor.id,
+            },
           });
         }
+        cacheContratos.set(linha.contratoNumero, contrato);
+        contratosTocados.add(contrato.id);
 
         // 3. Upsert ItemContrato
-        if (!r.ItemNome) continue;
+        if (!linha.item) continue;
 
-        let rawSigla = String(r.ItemUnidadeSigla).toUpperCase().trim();
-        let siglaMap: Record<string, string> = {
-          'KG': 'Kg', 'QUILOGRAMA': 'Kg', 'KILOGRAMA': 'Kg',
-          'L': 'L', 'LITRO': 'L',
-          'UN': 'Un', 'UND': 'Un', 'UNID': 'Un', 'UNIDADE': 'Un',
-          'CX': 'Cx', 'CAIXA': 'Cx',
-          'PCT': 'Pct', 'PACOTE': 'Pct',
-          'G': 'g', 'GRAMA': 'g'
-        };
-        const sigla = siglaMap[rawSigla] || rawSigla;
-
-        let unidadeMedida = await tx.unidadeMedida.findUnique({ where: { sigla } });
+        let unidadeMedida = await tx.unidadeMedida.findUnique({
+          where: { sigla: linha.item.sigla },
+        });
         if (!unidadeMedida) {
-          unidadeMedida = await tx.unidadeMedida.findFirst({ where: { sigla: { equals: sigla, mode: 'insensitive' } } });
+          unidadeMedida = await tx.unidadeMedida.findFirst({
+            where: { sigla: { equals: linha.item.sigla, mode: 'insensitive' } },
+          });
           if (!unidadeMedida) {
-            unidadeMedida = await tx.unidadeMedida.create({ data: { nome: sigla, sigla } });
+            unidadeMedida = await tx.unidadeMedida.create({
+              data: { nome: linha.item.sigla, sigla: linha.item.sigla },
+            });
           }
         }
 
-        const qtd = Number(r.ItemQuantidadeOriginal) || 0;
-        const val = Number(r.ItemValorUnitario) || 0;
-
         const existingItem = await tx.itemContrato.findFirst({
-          where: { contratoId: contrato.id, nome: String(r.ItemNome) }
+          where: {
+            contratoId: contrato.id,
+            nome: { equals: linha.item.nome, mode: 'insensitive' },
+          },
         });
 
         if (existingItem) {
-          // Mantém comprometido o que já foi empenhado/consumido; a planilha só
-          // redefine a quantidade total.
-          const comprometido = Math.max(0, existingItem.quantidadeOriginal - existingItem.saldoAtual);
-          if (qtd + 1e-9 < comprometido) {
-            throw new Error(
-              `Contrato ${r.ContratoNumero}: a quantidade de "${r.ItemNome}" (${qtd}) é menor que a já empenhada/consumida (${arredondarQtd(comprometido)}).`
+          const comprometido = Math.max(
+            0,
+            existingItem.quantidadeOriginal - existingItem.saldoAtual
+          );
+          if (linha.item.quantidade + 1e-9 < comprometido) {
+            throw new ErroNegocio(
+              `Linha ${linha.rowIndex} (Contrato ${linha.contratoNumero}): a quantidade de "${linha.item.nome}" (${linha.item.quantidade}) é menor que a já empenhada/consumida (${arredondarQtd(comprometido)}).`
             );
           }
           await tx.itemContrato.update({
             where: { id: existingItem.id },
             data: {
-              valorUnitario: val,
-              quantidadeOriginal: qtd,
-              saldoAtual: arredondarQtd(qtd - comprometido),
-              unidadeMedidaId: unidadeMedida.id
-            }
+              nome: linha.item.nome,
+              valorUnitario: linha.item.valorUnitario,
+              quantidadeOriginal: linha.item.quantidade,
+              saldoAtual: arredondarQtd(linha.item.quantidade - comprometido),
+              unidadeMedidaId: unidadeMedida.id,
+              ...(linha.item.gramagemPorPacote !== null
+                ? { gramagemPorPacote: linha.item.gramagemPorPacote }
+                : {}),
+            },
           });
         } else {
           await tx.itemContrato.create({
             data: {
-              nome: String(r.ItemNome),
-              valorUnitario: val,
-              quantidadeOriginal: qtd,
-              saldoAtual: qtd,
+              nome: linha.item.nome,
+              valorUnitario: linha.item.valorUnitario,
+              quantidadeOriginal: linha.item.quantidade,
+              saldoAtual: linha.item.quantidade,
+              gramagemPorPacote: linha.item.gramagemPorPacote,
               contratoId: contrato.id,
-              unidadeMedidaId: unidadeMedida.id
-            }
+              unidadeMedidaId: unidadeMedida.id,
+            },
+          });
+        }
+        itensProcessados++;
+      }
+
+      // Recalcula o ValorTotalContrato automaticamente para contratos cujo valor não foi informado (> 0)
+      for (const contratoId of contratosTocados) {
+        const contratoAtual = await tx.contrato.findUnique({
+          where: { id: contratoId },
+          include: { itens: true },
+        });
+        if (!contratoAtual) continue;
+        if (!contratosComValorExplicito.has(contratoAtual.numero) && contratoAtual.itens.length > 0) {
+          const totalCalculado = Number(
+            contratoAtual.itens
+              .reduce((acc, it) => acc + it.quantidadeOriginal * it.valorUnitario, 0)
+              .toFixed(2)
+          );
+          await tx.contrato.update({
+            where: { id: contratoId },
+            data: { valorTotal: totalCalculado },
           });
         }
       }
     }, { timeout: 60000 }); // Permite transações grandes
 
-    res.status(200).json({ message: 'Dados importados com sucesso!' });
+    res.status(200).json({
+      message: `Importação concluída: ${contratosTocados.size} contrato(s) e ${itensProcessados} item(ns) processado(s).`,
+      details: {
+        contratos: contratosTocados.size,
+        itens: itensProcessados,
+      },
+    });
   } catch (error) {
+    if (error instanceof ErroNegocio) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return res.status(409).json({
+        error: `Conflito de unicidade ao importar contratos (campo: ${error.meta?.target}).`,
+      });
+    }
     console.error('Erro ao processar a planilha:', error);
-    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao processar arquivo.' });
+    res.status(500).json({
+      error: error instanceof Error ? error.message : 'Falha ao processar arquivo.',
+    });
   }
 });
 
@@ -1830,12 +2399,6 @@ app.delete("/api/unidades/:id", async (req: Request, res: Response) => {
 
 // ROTA 6: Importar Unidades via Planilha (VERSÃO APRIMORADA: CRIA OU ATUALIZA)
 // POST /api/unidades/importar
-const normalizarChavePlanilha = (chave: string) =>
-  chave
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[\s_-]+/g, "")
-    .toLowerCase();
 
 const MAPA_COLUNAS_UNIDADES: Record<string, keyof PlanilhaUnidadeRow> = {
   codigo: "codigo",
@@ -1919,7 +2482,7 @@ app.post(
     const transacoesPrisma: Prisma.PrismaPromise<unknown>[] = [];
 
     try {
-      const workbook = xlsx.read(req.file.buffer, { type: "buffer" });
+      const workbook = lerPlanilhaBuffer(req.file.buffer);
       const sheetName = workbook.SheetNames[0];
       if (!sheetName) {
         return res.status(400).json({ error: "A planilha não possui abas válidas." });
@@ -8445,7 +9008,7 @@ app.post(
 
     try {
       // 1. Ler e processar a planilha enviada
-      const workbook = xlsx.read(req.file.buffer, { type: "buffer" });
+      const workbook = lerPlanilhaBuffer(req.file.buffer);
       const sheetName = workbook.SheetNames[0];
       const data: TemplatePercapitaRow[] = xlsx.utils.sheet_to_json(
         workbook.Sheets[sheetName]

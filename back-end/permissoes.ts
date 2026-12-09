@@ -172,6 +172,7 @@ export const REGRAS: Regra[] = [
   r(undefined, /^\/api\/fornecedores(\/|$)/, ["fornecedores"]),
 
   r("GET", /^\/api\/contratos-ativos\/?$/, ["contratos", "empenhos", "pedidos", "percapita"]),
+  r("GET", /^\/api\/contratos\/template\/?$/, ["contratos"]),
   r("GET", /^\/api\/contratos\/exportar-dados\/?$/, ["contratos"]),
   r("POST", /^\/api\/contratos\/importar-dados\/?$/, ["contratos"]),
   r("GET", /^\/api\/contratos\/?$/, ["contratos", "empenhos", "pedidos", "relatorios_gerais"]),

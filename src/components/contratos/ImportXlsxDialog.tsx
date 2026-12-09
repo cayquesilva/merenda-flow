@@ -4,13 +4,20 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { Upload, Loader2, Table } from "lucide-react";
+import {
+  Upload,
+  Loader2,
+  Table,
+  Download,
+  AlertCircle,
+} from "lucide-react";
 
 interface ImportXlsxDialogProps {
   onSuccess: () => void;
@@ -20,16 +27,26 @@ export function ImportXlsxDialog({ onSuccess }: ImportXlsxDialogProps) {
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
+  const [importErrors, setImportErrors] = useState<
+    { row: number; messages: string[] }[]
+  >([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) {
+      setFile(null);
+      setImportErrors([]);
+    }
+  };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const selectedFile = e.target.files[0];
-      if (
-        !selectedFile.name.endsWith(".xlsx") &&
-        !selectedFile.name.endsWith(".csv")
-      ) {
+      const lowerName = selectedFile.name.toLowerCase();
+      if (!lowerName.endsWith(".xlsx") && !lowerName.endsWith(".csv")) {
         toast({
           title: "Arquivo Inválido",
           description: "Selecione um arquivo .xlsx ou .csv.",
@@ -38,18 +55,90 @@ export function ImportXlsxDialog({ onSuccess }: ImportXlsxDialogProps) {
         return;
       }
       setFile(selectedFile);
+      setImportErrors([]);
+    }
+  };
+
+  const handleDownloadTemplate = async () => {
+    const token = localStorage.getItem("token");
+    if (!token) {
+      toast({
+        title: "Erro de Autenticação",
+        description:
+          "Seu token de usuário não foi encontrado. Por favor, faça login novamente.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsDownloadingTemplate(true);
+    try {
+      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3001";
+      const response = await fetch(`${apiUrl}/api/contratos/template`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!response.ok) {
+        let errorMsg = "Falha ao gerar a planilha modelo.";
+        try {
+          const errData = await response.json();
+          if (errData?.error) errorMsg = errData.error;
+        } catch {
+          // resposta sem JSON
+        }
+        throw new Error(errorMsg);
+      }
+
+      const contentType = response.headers.get("content-type") || "";
+      if (contentType.includes("text/html")) {
+        throw new Error(
+          "Resposta inválida do servidor ao baixar a planilha modelo."
+        );
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", "template_contratos.xlsx");
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      toast({
+        title: "Erro ao baixar modelo",
+        description:
+          error instanceof Error
+            ? error.message
+            : "Não foi possível baixar a planilha modelo.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsDownloadingTemplate(false);
     }
   };
 
   const handleUpload = async () => {
     if (!file) return;
 
+    const token = localStorage.getItem("token");
+    if (!token) {
+      toast({
+        title: "Erro de Autenticação",
+        description:
+          "Seu token de usuário não foi encontrado. Por favor, faça login novamente.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setIsUploading(true);
+    setImportErrors([]);
     const formData = new FormData();
     formData.append("file", file);
 
     try {
-      const token = localStorage.getItem("token");
       const url = `${import.meta.env.VITE_API_URL || "http://localhost:3001"}/api/contratos/importar-dados`;
       const response = await fetch(url, {
         method: "POST",
@@ -59,28 +148,40 @@ export function ImportXlsxDialog({ onSuccess }: ImportXlsxDialogProps) {
         body: formData,
       });
 
+      let data: {
+        message?: string;
+        error?: string;
+        details?: { row: number; messages: string[] }[];
+      } = {};
+      try {
+        data = await response.json();
+      } catch {
+        // resposta sem JSON
+      }
+
       if (!response.ok) {
-        let errorMsg = "Erro ao importar a planilha.";
-        try {
-          const data = await response.json();
-          if (data.error) errorMsg = data.error;
-        } catch (e) {
-          errorMsg = `Erro no servidor (Status: ${response.status}).`;
+        if (data.details && Array.isArray(data.details)) {
+          setImportErrors(data.details);
         }
-        throw new Error(errorMsg);
+        throw new Error(
+          data.error || `Erro no servidor (Status: ${response.status}).`
+        );
       }
 
       toast({
         title: "Sucesso!",
-        description: "Os dados da planilha foram salvos com sucesso.",
+        description:
+          data.message || "Os dados da planilha foram salvos com sucesso.",
       });
       setOpen(false);
       setFile(null);
+      setImportErrors([]);
       onSuccess();
     } catch (error) {
       toast({
         title: "Erro na Importação",
-        description: error instanceof Error ? error.message : "Ocorreu um erro desconhecido.",
+        description:
+          error instanceof Error ? error.message : "Ocorreu um erro desconhecido.",
         variant: "destructive",
       });
     } finally {
@@ -89,26 +190,73 @@ export function ImportXlsxDialog({ onSuccess }: ImportXlsxDialogProps) {
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button variant="outline">
           <Upload className="mr-2 h-4 w-4" />
           Importar Planilha
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[425px]">
+      <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Importar Contratos (XLSX/CSV)</DialogTitle>
+          <DialogTitle>Importar Contratos e Itens (XLSX/CSV)</DialogTitle>
           <DialogDescription>
-            Faça upload da planilha exportada pelo sistema (ou formatada corretamente) para popular o banco de dados.
+            Baixe a planilha modelo ou envie uma planilha exportada pelo sistema
+            para criar ou atualizar contratos, fornecedores e itens.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4 py-4">
-          <div className="flex flex-col items-center justify-center border-2 border-dashed border-gray-300 rounded-lg p-6 bg-gray-50/50 hover:bg-gray-50 transition-colors">
-            <Table className="h-8 w-8 text-gray-400 mb-2" />
-            <p className="text-sm text-gray-600 mb-4 text-center">
-              {file ? file.name : "Clique para selecionar a planilha"}
+        <div className="grid gap-5 py-2">
+          <div className="p-4 border rounded-md bg-muted/50 text-sm">
+            <h4 className="font-semibold mb-2">Estrutura da Planilha</h4>
+            <p className="text-muted-foreground mb-3">
+              Cada linha representa um item de contrato. Para contratos com
+              vários itens, repita os dados do contrato e do fornecedor em cada
+              linha.
+            </p>
+            <ul className="list-disc list-inside space-y-1 text-muted-foreground">
+              <li>
+                <strong>Obrigatórios:</strong> <code>ContratoNumero</code>,{" "}
+                <code>FornecedorCNPJ</code>.
+              </li>
+              <li>
+                <strong>Para cada item:</strong> <code>ItemNome</code>,{" "}
+                <code>ItemUnidadeSigla</code>,{" "}
+                <code>ItemQuantidadeOriginal</code>,{" "}
+                <code>ItemValorUnitario</code>.
+              </li>
+              <li>
+                <strong>Opcionais:</strong> <code>DataInicio</code>,{" "}
+                <code>DataFim</code>, <code>ValorTotalContrato</code> (calculado
+                automaticamente se ficar em branco ou 0),{" "}
+                <code>FornecedorNome</code>, <code>FornecedorEmail</code>,{" "}
+                <code>FornecedorTelefone</code>, <code>FornecedorEndereco</code>,{" "}
+                <code>ItemGramagemPorPacote</code>.
+              </li>
+            </ul>
+            <div className="mt-4">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleDownloadTemplate}
+                disabled={isDownloadingTemplate}
+              >
+                {isDownloadingTemplate ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="mr-2 h-4 w-4" />
+                )}
+                {isDownloadingTemplate
+                  ? "Gerando modelo..."
+                  : "Baixar Planilha Modelo"}
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-col items-center justify-center border-2 border-dashed border-muted-foreground/25 rounded-lg p-6 bg-muted/20 hover:bg-muted/30 transition-colors">
+            <Table className="h-8 w-8 text-muted-foreground mb-2" />
+            <p className="text-sm text-muted-foreground mb-4 text-center">
+              {file ? file.name : "Clique para selecionar a planilha (.xlsx ou .csv)"}
             </p>
             <Input
               id="file-upload-xlsx"
@@ -127,8 +275,31 @@ export function ImportXlsxDialog({ onSuccess }: ImportXlsxDialogProps) {
             </Button>
           </div>
 
+          {importErrors.length > 0 && (
+            <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-md max-h-40 overflow-y-auto">
+              <h4 className="font-semibold text-destructive flex items-center text-sm">
+                <AlertCircle className="h-4 w-4 mr-2" /> Erros na Planilha
+              </h4>
+              <ul className="list-disc pl-5 mt-2 text-sm text-destructive">
+                {importErrors.map((err, index) => (
+                  <li key={index}>
+                    <strong>Linha {err.row}:</strong> {err.messages.join(" ")}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <DialogFooter>
           <Button
-            className="w-full mt-2"
+            variant="outline"
+            onClick={() => handleOpenChange(false)}
+            disabled={isUploading}
+          >
+            Cancelar
+          </Button>
+          <Button
             onClick={handleUpload}
             disabled={!file || isUploading}
           >
@@ -141,7 +312,7 @@ export function ImportXlsxDialog({ onSuccess }: ImportXlsxDialogProps) {
               "Importar"
             )}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
