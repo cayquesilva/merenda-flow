@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Combobox } from "@/components/ui/combobox";
+import { opcaoContrato, type ContratoOpcao } from "@/components/contratos/opcaoContrato";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -66,14 +67,6 @@ interface ItemContratoDetalhado extends ItemContrato {
 }
 
 // Interface para a lista de contratos que vem da API
-interface ContratoDaLista {
-  id: string;
-  numero: string;
-  fornecedor: {
-    nome: string;
-  };
-}
-
 // Interface para os itens do formulário de pedido
 interface ItemPedidoForm {
   itemContrato: ItemContratoDetalhado;
@@ -98,7 +91,7 @@ export function NovoPedidoDialog({
   onClearDadosImportados,
 }: NovoPedidoDialogProps) {
   const [open, setOpen] = useState(false);
-  const [contratos, setContratos] = useState<ContratoDaLista[]>([]);
+  const [contratos, setContratos] = useState<ContratoOpcao[]>([]);
   const [unidades, setUnidades] = useState<UnidadeEducacional[]>([]);
   const [contratoSelecionado, setContratoSelecionado] =
     useState<Contrato | null>(null);
@@ -819,10 +812,7 @@ export function NovoPedidoDialog({
                   onValueChange={handleSelecionarContrato}
                   placeholder="Selecione um contrato"
                   searchPlaceholder="Buscar por número ou fornecedor..."
-                  options={contratos.map((contrato) => ({
-                    value: contrato.id,
-                    label: `${contrato.numero} - ${contrato.fornecedor.nome}`,
-                  }))}
+                  options={contratos.map(opcaoContrato)}
                 />
               </div>
               <div>

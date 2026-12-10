@@ -8,13 +8,8 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Combobox } from "@/components/ui/combobox";
+import { opcaoContrato, type ContratoOpcao } from "@/components/contratos/opcaoContrato";
 import {
   Table,
   TableBody,
@@ -90,19 +85,10 @@ interface ConsolidacaoData {
   };
 }
 
-// Interface para a lista de contratos simplificada (para o Select)
-interface ContratoLista {
-  id: string;
-  numero: string;
-  fornecedor: {
-    nome: string;
-  };
-}
-
 export function RelatorioConsolidadoPedidos() {
   const [contratoSelecionado, setContratoSelecionado] = useState<string>("");
   const [contratosDisponiveis, setContratosDisponiveis] = useState<
-    ContratoLista[]
+    ContratoOpcao[]
   >([]);
   const [consolidacao, setConsolidacao] = useState<ConsolidacaoData | null>(
     null
@@ -123,7 +109,7 @@ export function RelatorioConsolidadoPedidos() {
           }/api/contratos`
         );
         if (!response.ok) throw new Error("Falha ao buscar contratos.");
-        const data: ContratoLista[] = await response.json();
+        const data: ContratoOpcao[] = await response.json();
         setContratosDisponiveis(data);
       } catch (error) {
         console.error("Erro ao carregar contratos:", error);
@@ -280,29 +266,14 @@ export function RelatorioConsolidadoPedidos() {
         <CardContent>
           <div className="flex items-center gap-4">
             <div className="flex-1">
-              <Select
+              <Combobox
                 value={contratoSelecionado}
                 onValueChange={setContratoSelecionado}
                 disabled={isLoading}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione um contrato" />
-                </SelectTrigger>
-                <SelectContent>
-                  {isLoading ? (
-                    <SelectItem value="loading" disabled>
-                      <Loader2 className="h-4 w-4 animate-spin mr-2" />{" "}
-                      Carregando contratos...
-                    </SelectItem>
-                  ) : (
-                    contratosDisponiveis.map((contrato) => (
-                      <SelectItem key={contrato.id} value={contrato.id}>
-                        {contrato.numero} - {contrato.fornecedor.nome}
-                      </SelectItem>
-                    ))
-                  )}
-                </SelectContent>
-              </Select>
+                placeholder={isLoading ? "Carregando..." : "Selecione um contrato"}
+                searchPlaceholder="Buscar por número ou fornecedor..."
+                options={contratosDisponiveis.map(opcaoContrato)}
+              />
             </div>
             {consolidacao && (
                 <BotaoExportar
