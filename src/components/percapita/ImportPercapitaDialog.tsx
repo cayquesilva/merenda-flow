@@ -17,12 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Upload, Download, Loader2, FileCheck2, AlertCircle } from "lucide-react";
 import { apiService } from "@/services/api";
 import { Combobox } from "@/components/ui/combobox";
-
-interface ContratoDaLista {
-    id: string;
-    numero: string;
-    fornecedor: { nome: string };
-}
+import { opcaoContrato, type ContratoOpcao } from "@/components/contratos/opcaoContrato";
 
 interface ImportPercapitaDialogProps {
   onSuccess: () => void;
@@ -32,7 +27,7 @@ export function ImportPercapitaDialog({ onSuccess }: ImportPercapitaDialogProps)
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [contratos, setContratos] = useState<ContratoDaLista[]>([]);
+  const [contratos, setContratos] = useState<ContratoOpcao[]>([]);
   const [selectedContratoId, setSelectedContratoId] = useState<string | null>(null);
   const { toast } = useToast();
   
@@ -111,10 +106,7 @@ export function ImportPercapitaDialog({ onSuccess }: ImportPercapitaDialogProps)
                   value={selectedContratoId ?? ""}
                   onValueChange={setSelectedContratoId}
                   placeholder="Selecione o contrato..."
-                  options={contratos.map((c) => ({
-                    value: c.id,
-                    label: `${c.numero} - ${c.fornecedor.nome}`,
-                  }))}
+                  options={contratos.map(opcaoContrato)}
                 />
                  <Button variant="secondary" className="w-full" onClick={handleDownloadTemplate} disabled={!selectedContratoId}>
                     <Download className="mr-2 h-4 w-4" />

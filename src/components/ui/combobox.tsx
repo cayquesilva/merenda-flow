@@ -2,6 +2,7 @@ import * as React from "react";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { DicaTexto } from "@/components/ui/dica-texto";
 import {
   Command,
   CommandEmpty,
@@ -20,7 +21,19 @@ export interface ComboboxOption {
   /** Texto extra considerado na busca (ex.: nome do fornecedor). */
   keywords?: string;
   disabled?: boolean;
+  /** Balão ao passar o mouse, sempre mostrado. Sem ele, só textos cortados ganham balão. */
+  dica?: React.ReactNode;
 }
+
+const conteudoDica = (opcao: ComboboxOption) =>
+  opcao.dica ?? (
+    <>
+      <div>{opcao.label}</div>
+      {opcao.description && (
+        <div className="text-xs text-muted-foreground">{opcao.description}</div>
+      )}
+    </>
+  );
 
 export interface ComboboxProps {
   options: ComboboxOption[];
@@ -75,24 +88,32 @@ export function Combobox({
   return (
     // modal: permite rolar a lista mesmo quando o combobox está dentro de um Dialog.
     <Popover open={open} onOpenChange={setOpen} modal>
-      <PopoverTrigger asChild>
-        <Button
-          id={id}
-          type="button"
-          variant="outline"
-          role="combobox"
-          aria-expanded={open}
-          disabled={disabled}
-          className={cn(
-            "h-10 w-full min-w-0 justify-between px-3 font-normal",
-            !selecionada && "text-muted-foreground",
-            className
-          )}
-        >
-          <span className="truncate">{selecionada?.label ?? placeholder}</span>
-          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-        </Button>
-      </PopoverTrigger>
+      <DicaTexto
+        conteudo={selecionada && conteudoDica(selecionada)}
+        sempre={!!selecionada?.dica}
+        desativada={open}
+      >
+        <PopoverTrigger asChild>
+          <Button
+            id={id}
+            type="button"
+            variant="outline"
+            role="combobox"
+            aria-expanded={open}
+            disabled={disabled}
+            className={cn(
+              "h-10 w-full min-w-0 justify-between px-3 font-normal",
+              // Desabilitado ainda recebe o mouse, para o balão aparecer.
+              "disabled:pointer-events-auto disabled:cursor-not-allowed disabled:hover:bg-background disabled:hover:text-inherit",
+              !selecionada && "text-muted-foreground",
+              className
+            )}
+          >
+            <span className="truncate">{selecionada?.label ?? placeholder}</span>
+            <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+          </Button>
+        </PopoverTrigger>
+      </DicaTexto>
       <PopoverContent
         align="start"
         className={cn(
@@ -124,14 +145,16 @@ export function Combobox({
                       value === opcao.value ? "opacity-100" : "opacity-0"
                     )}
                   />
-                  <div className="min-w-0">
-                    <div className="truncate">{opcao.label}</div>
-                    {opcao.description && (
-                      <div className="truncate text-xs text-muted-foreground">
-                        {opcao.description}
-                      </div>
-                    )}
-                  </div>
+                  <DicaTexto conteudo={conteudoDica(opcao)} sempre={!!opcao.dica} side="right">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate">{opcao.label}</div>
+                      {opcao.description && (
+                        <div className="truncate text-xs text-muted-foreground">
+                          {opcao.description}
+                        </div>
+                      )}
+                    </div>
+                  </DicaTexto>
                 </CommandItem>
               ))}
             </CommandGroup>

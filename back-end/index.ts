@@ -3210,6 +3210,9 @@ app.get("/api/contratos-ativos", async (req: Request, res: Response) => {
       select: {
         id: true,
         numero: true,
+        tipo: true,
+        dataInicio: true,
+        dataFim: true,
         fornecedor: {
           select: { nome: true },
         },

@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { InputMoeda } from "@/components/ui/input-moeda";
 import { Combobox } from "@/components/ui/combobox";
+import { opcaoContrato, type ContratoOpcao } from "@/components/contratos/opcaoContrato";
 import { Textarea } from "@/components/ui/textarea";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Badge } from "@/components/ui/badge";
@@ -45,12 +46,6 @@ import {
   TipoUnidade,
 } from "@/lib/financeiro";
 
-interface ContratoAtivo {
-  id: string;
-  numero: string;
-  fornecedor: { nome: string };
-}
-
 interface ItemContratoSaldo {
   id: string;
   nome: string;
@@ -74,7 +69,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
   const [open, setOpen] = useState(false);
   const [salvando, setSalvando] = useState(false);
 
-  const [contratos, setContratos] = useState<ContratoAtivo[]>([]);
+  const [contratos, setContratos] = useState<ContratoOpcao[]>([]);
   const [fichas, setFichas] = useState<FichaFinanceira[]>([]);
   const [itensContrato, setItensContrato] = useState<ItemContratoSaldo[]>([]);
   const [empenhosAtivos, setEmpenhosAtivos] = useState<Empenho[]>([]);
@@ -101,7 +96,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
     setItensContrato([]);
     setEmpenhosAtivos([]);
     Promise.all([
-      chamarApi<ContratoAtivo[]>("/api/contratos-ativos?tipo=nutricao"),
+      chamarApi<ContratoOpcao[]>("/api/contratos-ativos?tipo=nutricao"),
       chamarApi<FichaFinanceira[]>("/api/fichas?ativo=true"),
     ])
       .then(([c, f]) => {
@@ -299,10 +294,7 @@ export function NovoEmpenhoDialog({ onSuccess }: { onSuccess: () => void }) {
                 onValueChange={setContratoId}
                 placeholder="Selecione o contrato"
                 searchPlaceholder="Buscar por número ou fornecedor..."
-                options={contratos.map((c) => ({
-                  value: c.id,
-                  label: `${c.numero} - ${c.fornecedor.nome}`,
-                }))}
+                options={contratos.map(opcaoContrato)}
               />
             </div>
             <div className="space-y-2">
